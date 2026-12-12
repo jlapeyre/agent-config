@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# agt: run a command with timeout, capped/truncated and secret-redacted output; keeps exit code
+set -u
+usage() { cat <<'U'
+usage: agt-run [-t SECS] [-n LINES] [-w COLS] -- COMMAND [ARGS...]
+  Runs COMMAND with a timeout; prints at most LINES lines (head+tail, default 80), each cut
+  to COLS columns (default 200). Output is redacted (NAME=value where NAME matches
+  TOKEN|SECRET|KEY|PASS|AUTH|COOKIE|CREDENTIAL, and literal values of such env vars).
+  The full redacted log (mode 0600) is under $TMPDIR; its path is printed at the end.
+  -t timeout (default 540)
+  exit: COMMAND's exit code; 124 on timeout; 2 usage
+U
+}
+timeout=540 lines=80 cols=200
+while getopts 't:n:w:h' o; do case $o in
+  t) timeout=$OPTARG ;;
+  n) lines=$OPTARG ;;
+  w) cols=$OPTARG ;;
+  h) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac; done
+shift $((OPTIND - 1))
+[ "${1:-}" = -- ] && shift
+[ $# -ge 1 ] || { usage >&2; exit 2; }
+
+redact() {
+  awk '
+  BEGIN {
+    pat = "TOKEN|SECRET|KEY|PASS|AUTH|COOKIE|CREDENTIAL"
+    n = 0
+    for (k in ENVIRON) if (toupper(k) ~ pat && length(ENVIRON[k]) >= 6) vals[++n] = ENVIRON[k]
+  }
+  {
+    line = $0; out = ""
+    while (match(line, /[A-Za-z_][A-Za-z0-9_]*=[^ \t]*/)) {
+      tok = substr(line, RSTART, RLENGTH); name = substr(tok, 1, index(tok, "=") - 1)
+      if (toupper(name) ~ pat) tok = name "=***REDACTED***"
+      out = out substr(line, 1, RSTART - 1) tok; line = substr(line, RSTART + RLENGTH)
+    }
+    line = out line
+    for (i = 1; i <= n; i++) while ((p = index(line, vals[i])) > 0)
+      line = substr(line, 1, p - 1) "***REDACTED***" substr(line, p + length(vals[i]))
+    print line
+  }'
+}
+
+umask 077
+log=$(mktemp "${TMPDIR:-/tmp}/agt-run.XXXXXX") || exit 2
+timeout "$timeout" "$@" 2>&1 | redact >"$log"
+rc=${PIPESTATUS[0]}
+total=$(wc -l <"$log")
+if [ "$total" -le "$lines" ]; then
+  cut -c "1-$cols" "$log"
+else
+  h=$((lines / 2)); t=$((lines - h))
+  head -n "$h" "$log" | cut -c "1-$cols"
+  echo "[agt-run: $((total - lines)) lines omitted]"
+  tail -n "$t" "$log" | cut -c "1-$cols"
+fi
+echo "[agt-run: rc=$rc, $total lines, log=$log]" >&2
+exit "$rc"

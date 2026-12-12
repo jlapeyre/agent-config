@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+# agt: one-screen git state: root, main checkout, branch, upstream, dirty counts, worktrees
+set -u
+usage() { echo "usage: agt-git-state [-h]   (run inside a git repo; exit 0 ok, 1 not a repo)"; }
+case ${1:-} in -h) usage; exit 0 ;; '') ;; *) usage >&2; exit 2 ;; esac
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "agt-git-state: not a git repository" >&2; exit 1; }
+gitdir=$(git rev-parse --absolute-git-dir)
+common=$(git rev-parse --path-format=absolute --git-common-dir)
+main=$(dirname -- "$common"); [ "$(basename -- "$common")" = .git ] || main=$common
+echo "root:      $root"
+if [ "$main" != "$root" ]; then echo "main:      $main   (THIS IS A LINKED WORKTREE)"; else echo "main:      (this is the main checkout)"; fi
+branch=$(git symbolic-ref --short -q HEAD || echo "(detached at $(git rev-parse --short HEAD))")
+echo "branch:    $branch"
+if up=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
+  read -r a b < <(git rev-list --left-right --count "HEAD...$up")
+  echo "upstream:  $up (ahead $a, behind $b)"
+else echo "upstream:  none"; fi
+st=$(git status --porcelain)
+nstaged=$(printf '%s\n' "$st" | grep -c '^[MADRC]' || true)
+nmod=$(printf '%s\n' "$st" | grep -c '^.[MD]' || true)
+nunt=$(printf '%s\n' "$st" | grep -c '^??' || true)
+nconf=$(printf '%s\n' "$st" | grep -c -E '^(UU|AA|DD|AU|UA|DU|UD)' || true)
+echo "dirty:     staged=$nstaged modified=$nmod untracked=$nunt conflicts=$nconf"
+prog=
+[ -f "$gitdir/MERGE_HEAD" ] && prog+="merge "
+{ [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ]; } && prog+="rebase "
+[ -f "$gitdir/CHERRY_PICK_HEAD" ] && prog+="cherry-pick "
+[ -f "$gitdir/REVERT_HEAD" ] && prog+="revert "
+echo "in-progress: ${prog:-none}"
+echo "last:      $(git log -1 --format='%h %s' 2>/dev/null | cut -c1-100)"
+echo "worktrees:"
+git worktree list | sed 's/^/  /'
+if [ -d "$main/private" ]; then echo "private:   $main/private$([ -f "$main/private/README.md" ] && echo '  (has README.md: read it)')$([ -f "$main/private/CLAUDE.md" ] && echo ' (has CLAUDE.md: read it)')"
+else echo "private:   none"; fi

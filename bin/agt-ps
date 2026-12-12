@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# agt: is a process running? prints "PID cmdline"; exit 0 found, 1 none (self-match safe)
+set -u
+# shellcheck source=../lib/agt-proc.sh
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-proc.sh"
+usage() { echo "usage: agt-ps -p PID | -x NAME | -f REGEX   (exit 0 if running, 1 if not, 2 usage)"; }
+mode='' target=''
+while getopts 'p:x:f:h' o; do case $o in
+  p | x | f) mode=$o target=$OPTARG ;;
+  h) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac; done
+[ -n "$mode" ] || { usage >&2; exit 2; }
+found=1
+for p in $(agt_alive "$mode" "$target"); do
+  printf '%s %s\n' "$p" "$(agt_cmdline "$p")"
+  found=0
+done
+exit $found
