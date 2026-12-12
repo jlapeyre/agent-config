@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# agt: wait for a condition (port, http URL, file, log regex, or command) with a timeout
+set -u
+usage() { cat <<'U'
+usage: agt-until [-t SECS] [-i SECS] CONDITION
+  port N | http URL | file PATH | log FILE REGEX | cmd -- COMMAND...
+  port: TCP listener on localhost accepts connections   http: curl -f succeeds
+  file: path exists                                     cmd:  COMMAND exits 0
+  log:  REGEX appears in lines written AFTER this call started (old lines ignored)
+  -t timeout (default 540)  -i poll interval (default 2)
+  exit: 0 condition met, 124 timeout, 2 usage
+U
+}
+timeout=540 interval=2
+while getopts 't:i:h' o; do case $o in
+  t) timeout=$OPTARG ;;
+  i) interval=$OPTARG ;;
+  h) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac; done
+shift $((OPTIND - 1))
+kind=${1:-}; [ $# -gt 0 ] && shift
+case $kind in
+  port) [ $# -eq 1 ] || { usage >&2; exit 2; }
+    test_cond() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; } ;;
+  http) [ $# -eq 1 ] || { usage >&2; exit 2; }
+    test_cond() { curl -fsS -o /dev/null --max-time 5 "$1" 2>/dev/null; } ;;
+  file) [ $# -eq 1 ] || { usage >&2; exit 2; }
+    test_cond() { [ -e "$1" ]; } ;;
+  log) [ $# -eq 2 ] || { usage >&2; exit 2; }
+    off=$(stat -c %s -- "$1" 2>/dev/null || echo 0)
+    test_cond() { [ -e "$1" ] || return 1
+      local size; size=$(stat -c %s -- "$1")
+      [ "$size" -lt "$off" ] && off=0   # truncated/rotated: restart
+      tail -c +$((off + 1)) -- "$1" | grep -Eq -- "$2"; } ;;
+  cmd) [ "${1:-}" = -- ] && shift
+    [ $# -ge 1 ] || { usage >&2; exit 2; }
+    test_cond() { "$@" >/dev/null 2>&1; } ;;
+  *) usage >&2; exit 2 ;;
+esac
+deadline=$((SECONDS + timeout))
+while ! test_cond "$@"; do
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    echo "agt-until: timeout ${timeout}s waiting for $kind $*" >&2
+    exit 124
+  fi
+  sleep "$interval"
+done
