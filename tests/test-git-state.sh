@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Tests for agt-git-state.
+. "$(dirname -- "$0")/lib.sh"
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
+cd "$d" || exit 1
+git init -q -b main repo && cd repo || exit 1
+echo a > f; git add f; git commit -qm init
+mkdir private; echo hi > private/README.md
+check "main checkout" 0 2 agt-git-state
+expect "branch main" "branch:    main"
+expect "main checkout noted" "this is the main checkout"
+expect "private detected" "private:   $d/repo/private"
+expect "clean" "staged=0 modified=0 untracked=1"
+echo b >> f; git add f; echo c >> f
+check "dirty counts" 0 2 agt-git-state
+expect "staged and modified" "staged=1 modified=1"
+git checkout -q -- f; git reset -q --hard
+git worktree add -q -b feat ../wt
+cd ../wt || exit 1
+check "worktree shows main checkout" 0 2 agt-git-state
+expect "linked worktree" "LINKED WORKTREE"
+expect "main path" "main:      $d/repo"
+expect "feature branch" "branch:    feat"
+cd /tmp || exit 1
+check "not a repo -> 1" 1 2 agt-git-state
+t_done
