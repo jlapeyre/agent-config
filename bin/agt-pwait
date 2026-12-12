@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# agt: wait until a process (PID, exact name, or cmdline regex) is gone; self-match safe
+set -u
+# shellcheck source=../lib/agt-proc.sh
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-proc.sh"
+usage() { cat <<'U'
+usage: agt-pwait [-t SECS] [-i SECS] -p PID | -x NAME | -f REGEX
+  Wait until no matching process remains. Ignores itself, its ancestors (the calling
+  shell) and descendants; zombies count as gone. Works for non-child PIDs.
+  -t timeout (default 540, under the Bash tool's 600 s cap)   -i poll interval (default 2)
+  exit: 0 gone, 124 timeout, 2 usage
+U
+}
+timeout=540 interval=2 mode='' target=''
+while getopts 't:i:p:x:f:h' o; do case $o in
+  t) timeout=$OPTARG ;;
+  i) interval=$OPTARG ;;
+  p | x | f) mode=$o target=$OPTARG ;;
+  h) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+esac; done
+[ -n "$mode" ] || { usage >&2; exit 2; }
+deadline=$((SECONDS + timeout))
+while pids=$(agt_alive "$mode" "$target") && [ -n "$pids" ]; do
+  if [ "$SECONDS" -ge "$deadline" ]; then
+    echo "agt-pwait: timeout ${timeout}s; still running: $(echo "$pids" | tr "\n" " ")" >&2
+    exit 124
+  fi
+  sleep "$interval"
+done

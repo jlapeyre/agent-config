@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# agt: list agt-* tools, or dispatch: agt NAME ARGS == agt-NAME ARGS
+set -u
+self=$(readlink -f -- "$0")
+root=$(dirname -- "$(dirname -- "$self")")
+case ${1:-} in
+  -V | --version) echo "agt $(cat "$root/VERSION")"; exit 0 ;;
+  '' | -h | --help)
+    echo "agt $(cat "$root/VERSION"): helpers for coding agents (agt-X -h for usage)"
+    for f in "$root"/bin/agt-*; do
+      d=$(sed -n 's/^# agt: //p;T;q' "$f")
+      printf '  %-14s %s\n' "$(basename "$f")" "$d"
+    done
+    echo "Never wait with 'while pgrep -f'/'ps | grep' loops; use agt-pwait."
+    exit 0 ;;
+esac
+cmd=$1; shift
+if [ -x "$root/bin/agt-$cmd" ]; then exec "$root/bin/agt-$cmd" "$@"; fi
+echo "agt: unknown tool '$cmd' (run 'agt' for the list)" >&2
+exit 2
