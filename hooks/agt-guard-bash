@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# agt: Claude Code PreToolUse hook for Bash; denies self-matching process-wait loops
+# Reads hook JSON on stdin. Denies (JSON, exit 0) only a clear `while|until ... pgrep -f PAT` or
+# `while|until ... ps | grep PAT` loop. Anything else, and any internal error, allows (fail open).
+# Safe forms pass: pgrep -x, pgrep -f '[x]yz' (bracket trick), ps | grep -v grep, kill -0 loops,
+# one-off pgrep -f outside a loop, and mentions inside echo/quotes. Bypass: AGT_GUARD=off, or put
+# `# agt-guard: allow` anywhere in the command.
+
+[ "${AGT_GUARD:-}" = off ] && exit 0
+command -v jq >/dev/null 2>&1 || exit 0
+input=$(cat) || exit 0
+cmd=$(printf '%s' "$input" | jq -r 'if (.tool_name // "Bash") == "Bash" then (.tool_input.command // "") else "" end' 2>/dev/null) || exit 0
+[ -n "$cmd" ] || exit 0
+case $cmd in *'agt-guard: allow'*) exit 0 ;; esac
+
+nl=$'\n'
+# A loop keyword in command position (after start, ; & | ( { newline) or opening a `-c '...'` script.
+loop_re="(^|[;&|({$nl])[[:space:]]*(while|until)[[:space:]]|-[a-zA-Z]*c[[:space:]]+['\"][[:space:]]*(while|until)[[:space:]]"
+pgrep_re="pgrep[[:space:]]+([^;&|)$nl]*)"
+psgrep_re="(^|[^[:alnum:]_-])ps([[:space:]][^|;&$nl]*)?\|[[:space:]]*grep[[:space:]]+([^|;&)$nl]*)"
+
+# unsafe_args ARGS: succeed if pgrep args use -f without -x and a non-bracketed pattern
+unsafe_pgrep() {
+  local tok hasf=0 pat=
+  local -a toks
+  read -ra toks <<<"$1"
+  for tok in "${toks[@]}"; do
+    case $tok in
+      --full) hasf=1 ;;
+      --exact) return 1 ;;
+      --*) ;;
+      -*) case $tok in *x*) return 1 ;; esac
+          case $tok in *f*) hasf=1 ;; esac ;;
+      *) [ -z "$pat" ] && pat=$tok ;;
+    esac
+  done
+  [ $hasf = 1 ] || return 1
+  pat=${pat#[\'\"]}
+  case $pat in '['*) return 1 ;; esac
+  return 0
+}
+
+unsafe_grep() {   # $1 = grep args, $2 = full ps|grep pipeline tail
+  local tok pat=
+  local -a toks
+  case $2 in *"-v grep"*|*"-v 'grep"*|*'-v "grep'*) return 1 ;; esac
+  read -ra toks <<<"$1"
+  for tok in "${toks[@]}"; do
+    case $tok in -*) ;; *) pat=$tok; break ;; esac
+  done
+  [ -n "$pat" ] || return 1
+  pat=${pat#[\'\"]}
+  case $pat in '['*) return 1 ;; esac
+  return 0
+}
+
+rest=$cmd
+hit=
+while [[ $rest =~ $loop_re ]]; do
+  rest=${rest#*"${BASH_REMATCH[0]}"}
+  scan=$rest
+  while [[ $scan =~ $pgrep_re ]]; do
+    if unsafe_pgrep "${BASH_REMATCH[1]}"; then hit="pgrep -f"; break 2; fi
+    scan=${scan#*"${BASH_REMATCH[0]}"}
+  done
+  scan=$rest
+  while [[ $scan =~ $psgrep_re ]]; do
+    if unsafe_grep "${BASH_REMATCH[3]}" "${BASH_REMATCH[0]}"; then hit="ps | grep"; break 2; fi
+    scan=${scan#*"${BASH_REMATCH[0]}"}
+  done
+done
+[ -n "$hit" ] || exit 0
+
+reason="Blocked: a wait loop using '$hit' matches its own shell command line, so it never ends. Use 'agt-pwait -f PATTERN' (or -x NAME / -p PID); for a process you started, use run_in_background or 'wait \$pid' / 'kill -0 \$pid'. See 'agt -h'. To force: add '# agt-guard: allow' to the command."
+jq -cn --arg r "$reason" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}' 2>/dev/null || exit 0
+exit 0
