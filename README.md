@@ -27,6 +27,31 @@ Exit codes: 0 ok, 1 condition false/failed, 2 usage, 124 timeout. Default timeou
 argv) contain the pattern, so the loop never ends. `lib/agt-proc.sh` drops every candidate that is an
 ancestor or descendant of the script. See `tests/test-pwait.sh` for the reproduction.
 
+## Claude Code hook: `hooks/agt-guard-bash`
+
+A PreToolUse hook on the Bash tool. It denies commands containing a `while`/`until` loop whose
+condition or body uses `pgrep -f PAT` or `ps ... | grep PAT`, because those match their own command
+line and never end. The deny message points to `agt-pwait`, `run_in_background`, `wait $pid`.
+
+| Command                                       | Result |
+|-----------------------------------------------|--------|
+| `while pgrep -f job; do sleep 5; done`        | deny   |
+| `while ps aux \| grep job; do ...`            | deny   |
+| `bash -c 'until pgrep -f job; do ...'`        | deny   |
+| `pgrep -f '[j]ob'` (bracket trick), `pgrep -x`| allow  |
+| `ps aux \| grep -v grep \| grep job`          | allow  |
+| `kill -0 $pid` loops, one-off `pgrep -f`      | allow  |
+| `echo "while pgrep -f x"`, commit messages    | allow  |
+
+It fails open: bad JSON, missing `jq` or any internal error allows the command. Register it in
+`~/.claude/settings.json` (path is the repo checkout):
+
+    "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+      {"type": "command", "command": "/path/to/agt/hooks/agt-guard-bash"}]}]}
+
+Disable: remove that entry; or set `AGT_GUARD=off` in the environment; or for one command add
+`# agt-guard: allow` to it. Tests: `tests/test-guard.sh`.
+
 ## Install and test
 
     ./install.sh              # symlinks bin/agt* into ~/.local/bin
