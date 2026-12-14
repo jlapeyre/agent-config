@@ -19,10 +19,12 @@ sleep 0.3
 check "pwait -f waits for a real job (~3s)" 0 6 agt-pwait -t 10 -i 1 -f zz_real_job
 sleep 20 & p=$!; pids+=("$p")
 check "pwait -p times out with 124" 124 4 agt-pwait -t 2 -i 1 -p $p
-# The comm name comes from the file name; argv[0] stays "sleep", because a multi-call coreutils
-# (uutils, Ubuntu 26.04) picks the program by argv[0] and would refuse "zz_xname".
-tmpd=$(mktemp -d); cp "$(command -v sleep)" "$tmpd/zz_xname"
-(exec -a sleep "$tmpd/zz_xname" 20) & pids+=($!)
+# A copy of bash named zz_xname (the comm name comes from the file name), blocked reading a FIFO
+# it holds open itself, so it starts no child. Not a copy of sleep: on Ubuntu 26.04 sleep is the
+# multi-call uutils coreutils, which refuses to run under another name.
+tmpd=$(mktemp -d); cp "$(command -v bash)" "$tmpd/zz_xname"; mkfifo "$tmpd/fifo"
+# shellcheck disable=SC2016  # $1 is for the bash -c script
+"$tmpd/zz_xname" -c 'read -r -t 20 <>"$1"' _ "$tmpd/fifo" & pids+=($!)
 sleep 0.3
 check "pwait -x exact comm name times out" 124 4 agt-pwait -t 2 -i 1 -x zz_xname
 check "ps -x exact comm name" 0 1 agt-ps -x zz_xname
