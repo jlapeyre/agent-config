@@ -1,0 +1,35 @@
+# Lint and test on GitHub Actions: shellcheck, then the full suite (tests/run-tests.sh).
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 4 * * 1'   # weekly, Monday 04:17 UTC: catches breakage from runner/tool updates
+  workflow_dispatch:         # run by hand from the Actions tab
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      # pandoc and poppler-utils (pdftotext, pdfinfo) for test-fetch.sh, jq for test-guard.sh.
+      # curl, python3 and flock (util-linux) are already on the runner.
+      - name: Install tools
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends pandoc poppler-utils shellcheck jq
+
+      # The same command as in tests/run-tests.sh, as its own step so a lint failure stands out
+      # (run-tests.sh skips shellcheck when it is not installed).
+      - name: shellcheck
+        run: shellcheck -x -P SCRIPTDIR install.sh bin/* hooks/* lib/*.sh tests/*.sh
+
+      - name: Tests
+        run: bash tests/run-tests.sh

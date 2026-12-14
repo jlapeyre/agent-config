@@ -116,3 +116,4 @@ WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project w
 
 `tests/run-tests.sh` runs shellcheck and all `tests/test-*.sh` (`test-install.sh` uses a
 temporary `$HOME`; `test-fetch.sh` uses a local HTTP server and is skipped without pandoc).
+CI (`.github/workflows/test.yml`) runs them on Ubuntu for pushes to main, pull requests and weekly.

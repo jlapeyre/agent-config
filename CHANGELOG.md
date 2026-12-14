@@ -52,6 +52,8 @@
   checked, output names are safe and `-f` refetches, content is judged by its bytes as well as
   the Content-Type, URLs are literal (no curl globbing), redirects to non-http(s) are refused,
   `-m`/`-t` must be at least 1, and text inside a `<form>` is kept.
+- CI: `.github/workflows/test.yml` runs shellcheck and `tests/run-tests.sh` on Ubuntu for pushes
+  to main, pull requests, weekly and by hand.
 
 ## 0.2.1
 - Repo renamed `agt` -> `agent-config` (the tool is still `agt`); README updated.
