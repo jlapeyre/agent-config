@@ -1,8 +1,9 @@
-# agt: shell helpers for coding agents
+# agent-config: `agt` shell helpers for coding agents
 
-Small bash scripts (`agt-*`) that replace hand-rolled shell loops that agents tend to get wrong
-(never-ending `while pgrep -f` loops, uncapped output, `pkill -f node`, ...). They need only bash,
-procps, coreutils, and git/curl for some tools. They work whatever shell calls them (fish, zsh, bash)
+This repo (`agent-config`, formerly named `agt`) holds `agt`: small bash scripts (`agt-*`) that
+replace hand-rolled shell loops that agents tend to get wrong (never-ending `while pgrep -f` loops,
+uncapped output, `pkill -f node`, ...). They need only bash, procps, coreutils, and git/curl for
+some tools. They work whatever shell calls them (fish, zsh, bash)
 and whatever agent (Claude Code, Codex, ...), since each has a `#!/usr/bin/env bash` shebang.
 
 Run `agt` for the list; `agt-X -h` for usage; `agt X ...` is the same as `agt-X ...`.
@@ -43,11 +44,18 @@ line and never end. The deny message points to `agt-pwait`, `run_in_background`,
 | `kill -0 $pid` loops, one-off `pgrep -f`      | allow  |
 | `echo "while pgrep -f x"`, commit messages    | allow  |
 
-It fails open: bad JSON, missing `jq` or any internal error allows the command. Register it in
-`~/.claude/settings.json` (path is the repo checkout):
+It fails open: bad JSON, missing `jq` or any internal error allows the command. Register it
+through a stable path, `~/.claude/hooks/agt-guard-bash`, that is a symlink to the repo checkout's
+copy. Then moving or renaming the checkout only needs the link redone, not `settings.json` edited
+(a missing hook path silently turns the guard off):
+
+    mkdir -p ~/.claude/hooks
+    ln -sfn /path/to/agent-config/hooks/agt-guard-bash ~/.claude/hooks/agt-guard-bash
+
+and in `~/.claude/settings.json`:
 
     "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-      {"type": "command", "command": "/path/to/agt/hooks/agt-guard-bash"}]}]}
+      {"type": "command", "command": "$HOME/.claude/hooks/agt-guard-bash"}]}]}
 
 Disable: remove that entry; or set `AGT_GUARD=off` in the environment; or for one command add
 `# agt-guard: allow` to it. Tests: `tests/test-guard.sh`.
