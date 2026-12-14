@@ -18,7 +18,9 @@
   `$HOME/.claude/hooks/agt-guard-bash` when it creates the hook link.
 - tests/test-install.sh (runs against a temporary `$HOME`); run-tests.sh shellchecks install.sh.
 - tests/test-pwait.sh no longer leaves a temp dir behind.
-- README rewritten for the broader purpose: layout, what is and is not managed, installer usage.
+- shared/AGENTS.md: the `private/` rules file is `private/AGENTS.md` (`private/CLAUDE.md` also
+  accepted); read whichever exist.
+- README rewritten, shorter and most important first: install, layout, what is not managed, agt.
 
 ## 0.2.1
 - Repo renamed `agt` -> `agent-config` (the tool is still `agt`); README updated.
