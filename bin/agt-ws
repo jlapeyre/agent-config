@@ -61,8 +61,12 @@ R
 if [ "$cmd" = init ]; then
   mkdir -p -- "$d/sources" "$d/notes" "$d/work" || exit 1
   [ -e "$d/notes/findings.md" ] || printf '# Findings\n\n<!-- claim | supporting excerpt | source file | used in report? -->\n' >"$d/notes/findings.md"
-  touch -- "$d/.gitignore"
-  grep -qx 'work/' -- "$d/.gitignore" || echo 'work/' >>"$d/.gitignore"
+  gi=$d/.gitignore
+  if ! grep -qxE '/?work/?' -- "$gi" 2>/dev/null; then   # work/ not ignored yet
+    # end an unterminated last line first, or work/ would be glued onto it
+    [ -s "$gi" ] && [ -n "$(tail -c 1 -- "$gi")" ] && echo >>"$gi"
+    echo 'work/' >>"$gi"
+  fi
   if [ ! -e "$d/CLAUDE.md" ]; then
     { echo "# $(basename -- "$(readlink -f -- "$d")")"; echo; rules; } >"$d/CLAUDE.md"
     echo "agt-ws: created sources/ notes/ work/ and CLAUDE.md in $d"

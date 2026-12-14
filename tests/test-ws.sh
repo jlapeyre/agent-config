@@ -25,6 +25,13 @@ expect "rules in output" "## Workspace rules (agt-ws)"
 check "own CLAUDE.md untouched" 0 1 test "$(cat "$d/own/CLAUDE.md")" = "# mine"
 (cd "$d/own" && rm -rf sources notes work .gitignore)
 check "DIR defaults to ." 0 2 bash -c 'cd "$1" && agt-ws init >/dev/null && test -d sources' _ "$d/own"
+# regression: with no final newline in .gitignore, work/ was glued to the last line (buildwork/)
+mkdir "$d/gi1"; printf 'build' >"$d/gi1/.gitignore"
+check "init: .gitignore without final newline" 0 2 agt-ws init "$d/gi1"
+check "last line kept, work/ on its own line" 0 1 test "$(cat "$d/gi1/.gitignore")" = $'build\nwork/'
+mkdir "$d/gi2"; printf 'build\n/work\n' >"$d/gi2/.gitignore"
+check "init: work already ignored as /work" 0 2 agt-ws init "$d/gi2"
+check "no second work entry" 0 1 test "$(cat "$d/gi2/.gitignore")" = $'build\n/work'
 
 # status: sources mentioned by stem (in notes/) or by URL (in a top-level report) count as used
 printf -- '---\nurl: "https://example.org/alpha"\n---\ntext\n' >"$d/ws/sources/alpha.md"
