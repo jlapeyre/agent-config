@@ -1,0 +1,71 @@
+#!/usr/bin/env bash
+# Tests for agt-fetch, against a local python3 http.server. Skipped without pandoc or python3.
+# shellcheck source=lib.sh
+. "$(dirname -- "$0")/lib.sh"
+for c in pandoc python3 curl; do
+  command -v "$c" >/dev/null || { echo "skip test-fetch.sh: $c not installed"; exit 0; }
+done
+d=$(mktemp -d); pids=()
+trap 'kill "${pids[@]}" 2>/dev/null; rm -rf "$d"' EXIT
+mkdir -p "$d/www" "$d/ws"
+{ echo '<!doctype html><html><head><title>Test Page</title><script>var secret_js=1;</script></head>'
+  echo '<body><nav>site menu</nav><h1>Hello</h1><p>'
+  for i in $(seq 200); do printf 'word%d ' "$i"; done
+  echo '</p></body></html>'; } >"$d/www/page.html"
+cp "$d/www/page.html" "$d/www/copy.html"
+echo '<html><head><title>Tiny</title></head><body><p>Please enable JavaScript</p></body></html>' >"$d/www/tiny.html"
+echo 'plain text' >"$d/www/notes.txt"
+head -c 1200000 /dev/zero | tr '\0' a >"$d/www/big.txt"
+port=$((20000 + RANDOM % 20000))
+( cd "$d/www" && exec python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1 ) & pids+=($!)
+agt-until -t 10 -i 0.2 port "$port" || { echo "FAIL test server did not start"; exit 1; }
+U=http://127.0.0.1:$port
+cd "$d/ws" || exit 1
+md=sources/127.0.0.1-$port-page.md
+
+check "save a page" 0 10 agt-fetch "$U/page.html"
+expect "prints the .md path" "./$md"
+expect "summary on stderr" "agt-fetch: saved ./$md (html"
+check "header: url" 0 1 grep -qx "url: \"$U/page.html\"" "$md"
+check "header: title" 0 1 grep -qx 'title: "Test Page"' "$md"
+check "header: sha256" 0 1 grep -qE '^sha256: [0-9a-f]{64}$' "$md"
+check "text converted" 0 1 grep -q '^# Hello' "$md"
+check "script dropped" 1 1 grep -q secret_js "$md"
+check "nav dropped" 1 1 grep -q 'site menu' "$md"
+check "index: header + 1 row" 0 1 test "$(wc -l <sources/index.tsv)" = 2
+
+check "same URL again: not refetched" 0 10 agt-fetch "$U/page.html"
+expect "says already saved" "already saved $U/page.html"
+check "index unchanged" 0 1 test "$(wc -l <sources/index.tsv)" = 2
+
+check "identical content from another URL" 0 10 agt-fetch "$U/copy.html"
+expect "points to the existing file" "identical content already saved as 127.0.0.1-$port-page.md"
+check "no second copy" 1 1 test -e "sources/127.0.0.1-$port-copy.md"
+check "index records the URL" 0 1 grep -q "$U/copy.html" sources/index.tsv
+
+check "-f refetches into the same file" 0 10 agt-fetch -f "$U/page.html"
+expect "saved again" "saved ./$md"
+check "no -2 file" 1 1 test -e "sources/127.0.0.1-$port-page-2.md"
+
+check "short page warns" 0 10 agt-fetch "$U/tiny.html"
+expect "warning" "WARNING only"
+expect "bot-check hint" "bot check, login or paywall"
+
+check "-n NAME and -d DIR" 0 10 agt-fetch -d other -n mynotes "$U/notes.txt"
+expect "named file" "other/mynotes.md"
+check "plain text kept" 0 1 grep -qx 'plain text' other/mynotes.md
+check "-f with -n overwrites NAME.md" 0 10 agt-fetch -d other -n mynotes -f "$U/notes.txt"
+expect "same name" "other/mynotes.md"
+check "no mynotes-2" 1 1 test -e other/mynotes-2.md
+
+check "HTTP 404 -> 1" 1 10 agt-fetch "$U/missing.html"
+expect "says HTTP 404" "HTTP 404"
+check "nothing saved for 404" 1 1 bash -c 'ls sources | grep -q missing'
+check "over -m MB -> 1" 1 10 agt-fetch -m 1 "$U/big.txt"
+expect "says too large" "larger than 1 MB"
+check "nothing saved when too large" 1 1 bash -c 'ls sources | grep -q big'
+check "not http -> 2" 2 1 agt-fetch ftp://example.org/x
+check "no URL -> 2" 2 1 agt-fetch
+check "two URLs -> 2" 2 1 agt-fetch "$U/a" "$U/b"
+check "-n with / -> 2" 2 1 agt-fetch -n a/b "$U/page.html"
+t_done

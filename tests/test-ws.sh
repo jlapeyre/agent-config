@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Tests for agt-ws (init, status) and the agt-log-web hook.
+# shellcheck disable=SC2016  # $1 etc. in single quotes are for bash -c
+# shellcheck source=lib.sh
+. "$(dirname -- "$0")/lib.sh"
+d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+H=$T_ROOT/hooks/agt-log-web
+
+# init
+check "init a new workspace" 0 2 agt-ws init "$d/ws"
+expect "reports creation" "created sources/ notes/ work/ and CLAUDE.md"
+check "folders made" 0 1 test -d "$d/ws/sources" -a -d "$d/ws/notes" -a -d "$d/ws/work"
+check "findings template" 0 1 grep -q '^# Findings' "$d/ws/notes/findings.md"
+check "CLAUDE.md has the rules" 0 1 grep -qxF '## Workspace rules (agt-ws)' "$d/ws/CLAUDE.md"
+check "work/ ignored" 0 1 grep -qx 'work/' "$d/ws/.gitignore"
+echo "my note" >>"$d/ws/notes/findings.md"
+check "init again" 0 2 agt-ws init "$d/ws"
+expect "rules already there" "already has the workspace rules"
+check "one work/ line" 0 1 test "$(grep -cx 'work/' "$d/ws/.gitignore")" = 1
+check "findings not overwritten" 0 1 grep -qx "my note" "$d/ws/notes/findings.md"
+mkdir "$d/own"; echo "# mine" >"$d/own/CLAUDE.md"
+check "init with own CLAUDE.md" 0 2 agt-ws init "$d/own"
+expect "not changed, rules printed" "exists, so it was not changed"
+expect "rules in output" "## Workspace rules (agt-ws)"
+check "own CLAUDE.md untouched" 0 1 test "$(cat "$d/own/CLAUDE.md")" = "# mine"
+(cd "$d/own" && rm -rf sources notes work .gitignore)
+check "DIR defaults to ." 0 2 bash -c 'cd "$1" && agt-ws init >/dev/null && test -d sources' _ "$d/own"
+
+# status: sources mentioned by stem (in notes/) or by URL (in a top-level report) count as used
+printf -- '---\nurl: "https://example.org/alpha"\n---\ntext\n' >"$d/ws/sources/alpha.md"
+printf -- '---\nurl: "https://example.org/beta"\n---\ntext\n' >"$d/ws/sources/beta.md"
+printf -- '---\nurl: "https://example.org/gamma"\n---\ntext\n' >"$d/ws/sources/gamma.md"
+echo "claim, see alpha" >>"$d/ws/notes/findings.md"
+echo "As https://example.org/beta says" >"$d/ws/report.md"
+check "status" 0 3 agt-ws status "$d/ws"
+expect "folder sizes" "sources/"
+expect "disk line" "% used"
+expect "unused count" "sources not mentioned in notes/ or the report: 1 of 3"
+expect "unused listed" "  gamma"
+case $T_OUT in *"  alpha"* | *"  beta"*) T_FAIL=$((T_FAIL + 1)); echo "FAIL used source listed as unused";;
+  *) T_PASS=$((T_PASS + 1)); echo "ok   used sources not listed";; esac
+check "status warns over AGT_WS_WARN_MB" 0 3 env AGT_WS_WARN_MB=-1 agt-ws status "$d/ws"
+expect "size warning" "WARNING: workspace is over -1 MB"
+check "status: not a workspace -> 1" 1 2 agt-ws status "$d/own/work"
+check "status: missing dir -> 1" 1 2 agt-ws status "$d/nope"
+
+# usage errors
+check "no command -> 2" 2 1 agt-ws
+check "unknown command -> 2" 2 1 agt-ws clean
+check "too many args -> 2" 2 1 agt-ws init a b
+check "option as DIR -> 2" 2 1 agt-ws status -x
+
+# agt-log-web: logs to sources/fetch-log.jsonl in $CLAUDE_PROJECT_DIR, else the hook's cwd
+ev='{"session_id":"s1","cwd":"%s","tool_name":"WebFetch","tool_input":{"url":"https://example.org"},"tool_response":"summary"}'
+log=$d/ws/sources/fetch-log.jsonl
+# shellcheck disable=SC2059
+printf "$ev" /nonexistent | CLAUDE_PROJECT_DIR=$d/ws "$H"
+check "hook exit 0" 0 1 test $? = 0
+check "hook logged one line" 0 1 test "$(wc -l <"$log")" = 1
+check "log line is JSON with the tool" 0 1 python3 -c 'import json,sys; r=json.loads(open(sys.argv[1]).readline()); assert r["tool"]=="WebFetch" and r["session"]=="s1" and r["input"]["url"]=="https://example.org"' "$log"
+# shellcheck disable=SC2059
+printf "$ev" "$d/ws" | env -u CLAUDE_PROJECT_DIR "$H"
+check "hook falls back to the event cwd" 0 1 test "$(wc -l <"$log")" = 2
+check "hook: no sources/ -> nothing, exit 0" 0 2 bash -c 'printf "$1" "$2" | CLAUDE_PROJECT_DIR=$2 "$3"; test ! -e "$2/sources"' _ "$ev" "$d/own/work" "$H"
+check "hook: bad JSON -> exit 0" 0 2 bash -c 'echo "not json" | CLAUDE_PROJECT_DIR=$1 "$2"' _ "$d/ws" "$H"
+check "hook: bad JSON logs nothing" 0 1 test "$(wc -l <"$log")" = 2
+t_done
