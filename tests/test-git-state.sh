@@ -11,6 +11,14 @@ check "main checkout" 0 2 agt-git-state
 expect "branch main" "branch:    main"
 expect "main checkout noted" "this is the main checkout"
 expect "private detected" "private:   $d/repo/private"
+expect "private README named" "(read first: README.md)"
+echo rules > private/AGENTS.md
+check "private/AGENTS.md" 0 2 agt-git-state
+expect "private AGENTS.md named" "(read first: README.md AGENTS.md)"
+echo rules > private/CLAUDE.md
+check "private/CLAUDE.md also accepted" 0 2 agt-git-state
+expect "private CLAUDE.md named" "(read first: README.md AGENTS.md CLAUDE.md)"
+rm private/AGENTS.md private/CLAUDE.md
 expect "clean" "staged=0 modified=0 untracked=1"
 echo b >> f; git add f; echo c >> f
 check "dirty counts" 0 2 agt-git-state

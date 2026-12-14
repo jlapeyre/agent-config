@@ -55,5 +55,10 @@ echo "in-progress: ${prog:-none}"
 echo "last:      $(git log -1 --format='%h %s' 2>/dev/null | cut -c1-100)"
 echo "worktrees:"
 git worktree list | sed 's/^/  /'
-if [ -d "$main/private" ]; then echo "private:   $main/private$([ -f "$main/private/README.md" ] && echo '  (has README.md: read it)')$([ -f "$main/private/CLAUDE.md" ] && echo ' (has CLAUDE.md: read it)')"
+# private/ (local-only notes): name the instruction files in it; AGENTS.md is the rules file,
+# CLAUDE.md is also accepted
+if [ -d "$main/private" ]; then
+  read_first=
+  for f in README.md AGENTS.md CLAUDE.md; do [ -f "$main/private/$f" ] && read_first+=" $f"; done
+  echo "private:   $main/private${read_first:+  (read first:$read_first)}"
 else echo "private:   none"; fi
