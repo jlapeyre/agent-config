@@ -4,9 +4,10 @@ Vendor-neutral configuration and helper scripts for coding agents, kept under gi
 `$HOME` as symlinks, so editing a file in the checkout changes the live configuration. Claude
 Code-specific parts are under `claude/`.
 
-Requirements: Linux, bash 4.4+ and GNU tools (coreutils, findutils, sed, procps); `agt-fetch`
-also needs flock (util-linux), pandoc and python3. The `agt` scripts use `/proc`, `stat -c`,
-`find -printf`, `date -I` and GNU sed, so they do not run on macOS or BSD as is.
+Requirements: the tools are meant for Linux and macOS. Linux: bash 4.4+ and GNU tools (coreutils,
+findutils, sed, procps); `agt-fetch` also needs flock (util-linux), pandoc and python3.
+macOS (not yet tested): `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with
+Homebrew bash and the GNU tools' `gnubin` directories first in PATH.
 
 ## Install, check, uninstall
 
