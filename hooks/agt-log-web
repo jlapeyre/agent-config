@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# agt: Claude Code PostToolUse hook: log WebFetch/WebSearch calls to sources/fetch-log.jsonl
+# Standalone on purpose (no lib/): a hook must never fail or block because of this repo.
+usage() { cat <<'U'
+usage: agt-log-web    (run by Claude Code as a PostToolUse hook; reads the hook JSON on stdin)
+
+Log each WebFetch and WebSearch call to sources/fetch-log.jsonl in the project
+($CLAUDE_PROJECT_DIR, else the hook's cwd), one JSON object per line with the time,
+session, tool, input and response. The response is what the agent saw: for WebFetch that
+is a summary of the page, not the page itself (agt-fetch saves the page). Does nothing if
+that sources/ directory does not exist, so it is silent outside agt-ws workspaces. Never
+blocks or changes the tool call. Needs python3 (without it, logs nothing).
+
+Register it in ~/.claude/settings.json (install.sh links it into ~/.claude/hooks/):
+  "hooks": {"PostToolUse": [{"matcher": "WebFetch|WebSearch", "hooks": [
+    {"type": "command", "command": "$HOME/.claude/hooks/agt-log-web"}]}]}
+
+Exit status: 0 always when run as a hook; 1 for an argument other than -h/--help (not 2,
+which Claude Code would report to the agent as a hook error).
+U
+}
+case ${1:-} in
+  '') ;;
+  -h | --help) usage; exit 0 ;;
+  *) echo "agt-log-web: unexpected argument '$1' (it takes none; try --help)" >&2; exit 1 ;;
+esac
+command -v python3 >/dev/null || exit 0
+# Find the project's sources/ directory and append one JSON line; flock keeps parallel calls
+# from interleaving. Any error (bad JSON, unwritable file) is silently ignored.
+python3 -I -c '
+import json, os, sys, fcntl, datetime
+try:
+    ev = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+for root in (os.environ.get("CLAUDE_PROJECT_DIR"), ev.get("cwd")):
+    if root and os.path.isdir(os.path.join(root, "sources")):
+        break
+else:
+    sys.exit(0)
+rec = {
+    "time": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+    "session": ev.get("session_id"),
+    "tool": ev.get("tool_name"),
+    "input": ev.get("tool_input"),
+    "response": ev.get("tool_response"),
+}
+with open(os.path.join(root, "sources", "fetch-log.jsonl"), "a", encoding="utf-8") as f:
+    fcntl.flock(f, fcntl.LOCK_EX)
+    f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+' 2>/dev/null
+exit 0

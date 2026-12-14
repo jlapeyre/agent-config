@@ -172,11 +172,14 @@ else
   echo "done: $changes change(s)"
   [ "$backed_up" = 0 ] || echo "backups in $(tilde "$bdir")"
   if [ "$hook_changed" = 1 ] && [ "$mode" = install ]; then
-    echo "note: settings.json is not managed by install.sh. Register the hook in ~/.claude/settings.json"
-    echo "      with the command \$HOME/.claude/hooks/agt-guard-bash (PreToolUse, matcher Bash; see README)."
+    echo "note: settings.json is not managed by install.sh. Register the hooks in ~/.claude/settings.json"
+    echo "      (see README or each hook's --help):"
+    echo "      \$HOME/.claude/hooks/agt-guard-bash  PreToolUse, matcher Bash"
+    echo "      \$HOME/.claude/hooks/agt-log-web     PostToolUse, matcher WebFetch|WebSearch (optional)"
   fi
   if [ "$hook_changed" = 1 ] && [ "$mode" = uninstall ]; then
-    echo "note: remove the agt-guard-bash hook entry from ~/.claude/settings.json (its file is gone)."
+    echo "note: remove the agt-guard-bash and agt-log-web hook entries from ~/.claude/settings.json"
+    echo "      (their files are gone)."
   fi
 fi
 if [ "$mode" = uninstall ]; then

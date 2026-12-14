@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# agt: research workspace: init folders + CLAUDE.md rules, or status (sizes, unused sources)
+set -u
+# shellcheck source=../lib/agt-cli.sh
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-cli.sh"
+usage() { cat <<'U'
+usage: agt-ws init [DIR]
+       agt-ws status [DIR]
+
+Set up, or check on, a research workspace in DIR (default: the current directory): a
+folder where an agent saves its sources with agt-fetch, keeps notes, and writes a report.
+
+  init    Create DIR/sources (saved pages), DIR/notes (with a findings.md template) and
+          DIR/work (scratch, added to DIR/.gitignore), and a CLAUDE.md with the workspace
+          rules for the agent. Never overwrites anything: if CLAUDE.md exists without the
+          rules, they are printed for you to add.
+  status  Show each folder's size and file count, free disk space, the newest files, how
+          many pages were saved and how many WebFetch/WebSearch calls were logged (by the
+          agt-log-web hook), and the saved sources that no note or report (top-level .md
+          file) mentions. Warns when the workspace is over $AGT_WS_WARN_MB megabytes
+          (default 2048) or the disk is more than 95% full.
+
+Options:
+  -h, --help  show this help
+
+Examples:
+  agt-ws init ~/research/heat-pumps
+  agt-ws status
+
+Exit status: 0 ok, 1 DIR missing or not a workspace, 2 usage error.
+U
+}
+for a in "$@"; do case $a in -h | --help) usage; exit 0 ;; esac; done
+case ${1:-} in
+  init | status) ;;
+  '') agt_misuse "missing command: init or status" ;;
+  -*) agt_misuse "unknown option $1" ;;
+  *) agt_misuse "unknown command '$1'" ;;
+esac
+[ $# -le 2 ] || agt_misuse "too many arguments"
+case ${2:-} in -*) agt_misuse "unknown option $2" ;; esac
+cmd=$1 d=${2:-.}
+marker='## Workspace rules (agt-ws)'
+
+rules() { cat <<'R'
+## Workspace rules (agt-ws)
+- Never put working files in /tmp. Scratch work goes in work/ (may be deleted when the report is done).
+- Save every web source you rely on with `agt-fetch URL` (writes sources/NAME.md, indexed in
+  sources/index.tsv), then read the saved file. A WebFetch result is a summary, not the page: use
+  WebFetch only for quick lookups you will not cite. If agt-fetch warns about a short page or a
+  login/bot wall, look at the file before using it.
+- Keep notes/findings.md: each claim, the excerpt that supports it, its source file, and material
+  deliberately left out of the report and why. This is what later edits to the report draw on.
+- Subagents: write full findings to notes/agent-TOPIC.md and return a short summary plus that path.
+- Never delete or rewrite anything in sources/ or notes/ without asking. To clean up, run
+  `agt-ws status` and propose what to remove.
+R
+}
+
+# init: folders, findings template, work/ in .gitignore, CLAUDE.md; never overwrites a file
+if [ "$cmd" = init ]; then
+  mkdir -p -- "$d/sources" "$d/notes" "$d/work" || exit 1
+  [ -e "$d/notes/findings.md" ] || printf '# Findings\n\n<!-- claim | supporting excerpt | source file | used in report? -->\n' >"$d/notes/findings.md"
+  touch -- "$d/.gitignore"
+  grep -qx 'work/' -- "$d/.gitignore" || echo 'work/' >>"$d/.gitignore"
+  if [ ! -e "$d/CLAUDE.md" ]; then
+    { echo "# $(basename -- "$(readlink -f -- "$d")")"; echo; rules; } >"$d/CLAUDE.md"
+    echo "agt-ws: created sources/ notes/ work/ and CLAUDE.md in $d"
+  elif grep -qF -- "$marker" "$d/CLAUDE.md"; then
+    echo "agt-ws: folders ready; CLAUDE.md already has the workspace rules"
+  else
+    echo "agt-ws: folders ready; $d/CLAUDE.md exists, so it was not changed. Add these rules to it:"
+    echo; rules
+  fi
+  exit 0
+fi
+
+# status
+[ -d "$d" ] || { echo "agt-ws: no such directory: $d" >&2; exit 1; }
+[ -d "$d/sources" ] || [ -d "$d/notes" ] || { echo "agt-ws: $d is not a workspace (run: agt-ws init $d)" >&2; exit 1; }
+mb() { du -sm -- "$1" 2>/dev/null | cut -f1; }
+echo "workspace: $(readlink -f -- "$d")"
+for f in sources notes work; do
+  [ -d "$d/$f" ] || { printf '  %-8s (missing)\n' "$f/"; continue; }
+  printf '  %-8s %6s MB  %5s files\n' "$f/" "$(mb "$d/$f")" "$(find "$d/$f" -type f | wc -l)"
+done
+total=$(mb "$d")
+read -r pct avail < <(df -P -m -- "$d" | awk 'NR == 2 { sub("%", "", $5); print $5, $4 }')
+echo "  total    $total MB; disk ${pct}% used, ${avail} MB free"
+[ "$total" -gt "${AGT_WS_WARN_MB:-2048}" ] && echo "  WARNING: workspace is over ${AGT_WS_WARN_MB:-2048} MB"
+[ "$pct" -gt 95 ] && echo "  WARNING: disk is ${pct}% full"
+[ -f "$d/sources/index.tsv" ] && echo "  sources indexed: $(($(wc -l <"$d/sources/index.tsv") - 1)) fetches"
+[ -f "$d/sources/fetch-log.jsonl" ] && echo "  WebFetch/WebSearch calls logged: $(wc -l <"$d/sources/fetch-log.jsonl")"
+
+echo "newest files:"
+find "$d" -path "$d/.git" -prune -o -type f -printf '%TY-%Tm-%Td %TH:%TM  %s\t%P\n' 2>/dev/null |
+  sort -r | head -n 8 | awk -F'\t' '{ split($1, a, "  "); printf "  %s  %8d  %s\n", a[1], a[2], $2 }'
+
+# sources that nothing in notes/ or the top-level .md files (the report) mentions, by file stem or URL
+if [ -d "$d/sources" ]; then
+  refs=$(mktemp) || exit 1
+  trap 'rm -f -- "$refs"' EXIT
+  { find "$d/notes" -type f -name '*.md' -print0 2>/dev/null
+    find "$d" -maxdepth 1 -type f -name '*.md' ! -name CLAUDE.md -print0; } | xargs -0r cat -- >"$refs"
+  unused=() n=0
+  for s in "$d"/sources/*.md; do
+    [ -e "$s" ] || continue
+    n=$((n + 1)); b=$(basename -- "$s" .md)
+    u=$(sed -n '2,8s/^url: "\(.*\)"$/\1/p' -- "$s" | head -n 1)
+    grep -qF -- "$b" "$refs" && continue
+    [ -n "$u" ] && grep -qF -- "$u" "$refs" && continue
+    unused+=("$b")
+  done
+  echo "sources not mentioned in notes/ or the report: ${#unused[@]} of $n"
+  for b in "${unused[@]:0:20}"; do echo "  $b"; done
+  [ ${#unused[@]} -gt 20 ] && echo "  ... and $((${#unused[@]} - 20)) more"
+fi
+exit 0

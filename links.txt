@@ -9,5 +9,6 @@ claude/CLAUDE.md          ~/.claude/CLAUDE.md
 claude/agents             ~/.claude/agents
 claude/rules              ~/.claude/rules
 hooks/agt-guard-bash      ~/.claude/hooks/agt-guard-bash
+hooks/agt-log-web         ~/.claude/hooks/agt-log-web
 bin/*                     ~/.local/bin
 shared/skills/*           ~/.claude/skills
