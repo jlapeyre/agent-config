@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Tests for agt-fetch, against a local python3 http.server. Skipped without pandoc or python3.
+# Tests for agt-fetch, against a local test server (fetch-server.py, which can set any
+# Content-Type). Skipped without pandoc, python3 or curl.
 # shellcheck source=lib.sh
 . "$(dirname -- "$0")/lib.sh"
 for c in pandoc python3 curl; do
@@ -16,9 +17,11 @@ cp "$d/www/page.html" "$d/www/copy.html"
 echo '<html><head><title>Tiny</title></head><body><p>Please enable JavaScript</p></body></html>' >"$d/www/tiny.html"
 echo 'plain text' >"$d/www/notes.txt"
 head -c 1200000 /dev/zero | tr '\0' a >"$d/www/big.txt"
-port=$((20000 + RANDOM % 20000))
-( cd "$d/www" && exec python3 -m http.server "$port" --bind 127.0.0.1 >/dev/null 2>&1 ) & pids+=($!)
-agt-until -t 10 -i 0.2 port "$port" || { echo "FAIL test server did not start"; exit 1; }
+
+# the server picks a free port and writes it to $d/port once it is listening
+python3 -I "$T_ROOT/tests/fetch-server.py" "$d/www" "$d/port" & pids+=($!)
+agt-until -t 10 -i 0.1 file "$d/port" >/dev/null || { echo "FAIL test server did not start"; exit 1; }
+port=$(cat "$d/port")
 U=http://127.0.0.1:$port
 cd "$d/ws" || exit 1
 md=sources/127.0.0.1-$port-page.md
