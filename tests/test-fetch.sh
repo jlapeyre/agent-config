@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Tests for agt-fetch, against a local test server (fetch-server.py, which can set any
-# Content-Type). Skipped without pandoc, python3 or curl; PDF text and title checks are
-# skipped without pdftotext and pdfinfo.
+# Content-Type). Skipped without pandoc, python3, curl or flock; PDF text and title checks
+# are skipped without pdftotext and pdfinfo.
 # shellcheck source=lib.sh
 . "$(dirname -- "$0")/lib.sh"
-for c in pandoc python3 curl; do
+for c in pandoc python3 curl flock; do
   command -v "$c" >/dev/null || { echo "skip test-fetch.sh: $c not installed"; exit 0; }
 done
 d=$(mktemp -d); pids=()
-trap 'kill "${pids[@]}" 2>/dev/null; rm -rf "$d"' EXIT
+trap 'kill "${pids[@]}" 2>/dev/null; chmod -R u+w "$d"; rm -rf "$d"' EXIT
 mkdir -p "$d/www" "$d/ws"
 { echo '<!doctype html><html><head><title>Test Page</title><script>var secret_js=1;</script></head>'
   echo '<body><nav>site menu</nav><h1>Hello</h1><p>'
@@ -20,6 +20,7 @@ echo 'plain text' >"$d/www/notes.txt"
 head -c 1200000 /dev/zero | tr '\0' a >"$d/www/big.txt"
 printf '# Read me\n\nSome *markdown*\n' >"$d/www/readme.md"
 printf 'binary\0\377\376 at a .md URL' >"$d/www/blob.md"
+printf 'binary\0\377\376 at a .tsv URL' >"$d/www/data.tsv"
 # ASP.NET WebForms style: the whole page is inside one <form>
 { echo '<!DOCTYPE html><html><head><title>WebForms</title></head><body>'
   echo '<form method="post" action="./article.aspx" id="aspnetForm">'
@@ -58,7 +59,10 @@ agt-until -t 10 -i 0.1 file "$d/port" >/dev/null || { echo "FAIL test server did
 port=$(cat "$d/port")
 U=http://127.0.0.1:$port
 cd "$d/ws" || exit 1
-md=sources/127.0.0.1-$port-page.md
+H=127.0.0.1-$port   # host part of default file names
+md=sources/$H-page.md
+n_md() { local f=("$1"/*.md); [ -e "${f[0]}" ] && echo "${#f[@]}" || echo 0; }   # DIR: count of .md files
+header_line() { printf 'fetched\tfile\tsha256\turl\ttitle'; }
 
 check "save a page" 0 10 agt-fetch "$U/page.html"
 expect "prints the .md path" "./$md"
@@ -70,19 +74,25 @@ check "text converted" 0 1 grep -q '^# Hello' "$md"
 check "script dropped" 1 1 grep -q secret_js "$md"
 check "nav dropped" 1 1 grep -q 'site menu' "$md"
 check "index: header + 1 row" 0 1 test "$(wc -l <sources/index.tsv)" = 2
+check "no work directory left" 0 1 test -z "$(find sources -name '.agt-fetch.*')"
 
 check "same URL again: not refetched" 0 10 agt-fetch "$U/page.html"
 expect "says already saved" "already saved $U/page.html"
 check "index unchanged" 0 1 test "$(wc -l <sources/index.tsv)" = 2
 
 check "identical content from another URL" 0 10 agt-fetch "$U/copy.html"
-expect "points to the existing file" "identical content already saved as 127.0.0.1-$port-page.md"
-check "no second copy" 1 1 test -e "sources/127.0.0.1-$port-copy.md"
+expect "points to the existing file" "identical content already saved as $H-page.md"
+check "no second copy" 1 1 test -e "sources/$H-copy.md"
 check "index records the URL" 0 1 grep -q "$U/copy.html" sources/index.tsv
 
 check "-f refetches into the same file" 0 10 agt-fetch -f "$U/page.html"
 expect "saved again" "saved ./$md"
-check "no -2 file" 1 1 test -e "sources/127.0.0.1-$port-page-2.md"
+check "no -2 file" 1 1 test -e "sources/$H-page-2.md"
+
+# the last row for copy.html is "same content as" page.md: -f must not overwrite page.md
+check "-f on a URL saved only as a duplicate" 0 10 agt-fetch -f "$U/copy.html"
+expect "  gets its own file" "saved ./sources/$H-copy.md"
+check "  the other URL's file is untouched" 0 1 grep -qx "url: \"$U/page.html\"" "$md"
 
 check "short page warns" 0 10 agt-fetch "$U/tiny.html"
 expect "warning" "WARNING only"
@@ -95,8 +105,10 @@ check "-f with -n overwrites NAME.md" 0 10 agt-fetch -d other -n mynotes -f "$U/
 expect "same name" "other/mynotes.md"
 check "no mynotes-2" 1 1 test -e other/mynotes-2.md
 
+check "-k keeps the raw HTML" 0 10 agt-fetch -d keep -k "$U/page.html"
+check "  as NAME.raw.html" 0 1 grep -q secret_js "keep/$H-page.raw.html"
+
 # URLs: curl must not treat [] and {} as globs; awk must not turn \b into a backspace
-H=127.0.0.1-$port   # host part of default file names
 check "[] in the URL" 0 10 agt-fetch -d url "$U/page.html?filter[name]=x"
 expect "  saved" "saved url/$H-page.md"
 check "{} in the URL" 0 10 agt-fetch -d url "$U/page.html?v={1,2}&uniq=braces"
@@ -145,6 +157,56 @@ out=$T_OUT
 check "  article text kept" 0 1 grep -q formword200 "form/$H-form.md"
 check "  no short-page warning" 1 1 grep -q WARNING <<<"$out"
 check "  drop-down options dropped" 1 1 grep -q OptionOne "form/$H-form.md"
+
+# file names: every file a save writes must be free, and never index.tsv or fetch-log.jsonl
+mkdir names; echo unrelated >names/foo.bin
+check "NAME.EXT exists: a number is added" 0 10 agt-fetch -d names -n foo "$U/blob.md?ct=application/octet-stream"
+expect "  foo-2" "names/foo-2.md"
+check "  foo.bin untouched" 0 1 grep -qx unrelated names/foo.bin
+check "  foo-2.bin is the original" 0 1 cmp -s "$d/www/blob.md" names/foo-2.bin
+check "-n index, a .tsv original" 0 10 agt-fetch -d names -n index "$U/data.tsv?ct=application/octet-stream"
+expect "  saved as index-2" "names/index-2.md"
+check "  index.tsv is still the index" 0 1 test "$(head -n1 names/index.tsv)" = "$(header_line)"
+check "-f -n index" 0 10 agt-fetch -f -d names -n index "$U/data.tsv?ct=application/octet-stream"
+check "  index.tsv is still the index" 0 1 test "$(head -n1 names/index.tsv)" = "$(header_line)"
+check "  3 rows" 0 1 test "$(wc -l <names/index.tsv)" = 4
+
+mkdir empty; : >empty/index.tsv   # as left by agt-ws init
+check "empty index.tsv" 0 10 agt-fetch -d empty "$U/notes.txt"
+check "  gets its header line" 0 1 test "$(head -n1 empty/index.tsv)" = "$(header_line)"
+check "  then 1 row" 0 1 test "$(wc -l <empty/index.tsv)" = 2
+
+if [ "$(id -u)" != 0 ]; then
+  mkdir ro; chmod a-w ro
+  check "read-only DIR -> 1" 1 10 agt-fetch -d ro "$U/notes.txt"
+  expect "  says so" "cannot write in ro"
+  check "  nothing written" 0 1 test -z "$(ls -A ro)"
+  mkdir roi; : >roi/index.tsv; chmod a-w roi/index.tsv
+  check "read-only index.tsv -> 1" 1 10 agt-fetch -d roi "$U/notes.txt"
+  expect "  says so" "cannot write roi/index.tsv"
+  check "  no files or work directory left" 0 1 test "$(ls -A roi)" = index.tsv
+else echo "skip read-only tests: running as root"; fi
+
+# parallel runs into one DIR; the server's delay makes the four downloads overlap
+par() { # DIR QUERY: four parallel agt-fetch runs of page.html?QUERY1 .. QUERY4; 0 if all succeed
+  local i p rc=0 ps=()
+  for i in 1 2 3 4; do agt-fetch -d "$1" "$U/page.html?delay=0.5&$2$i" >/dev/null 2>&1 & ps+=($!); done
+  for p in "${ps[@]}"; do wait "$p" || rc=1; done
+  return $rc
+}
+rows_match() { # DIR: each index row names a file whose header has the row's URL
+  local f u
+  while IFS=$'\t' read -r _ f _ u _; do grep -qxF "url: \"$u\"" "$1/$f" || return 1
+  done < <(tail -n +2 "$1/index.tsv")
+}
+check "parallel, different content" 0 15 par par1 uniq=
+check "  4 files" 0 1 test "$(n_md par1)" = 4
+check "  4 rows" 0 1 test "$(wc -l <par1/index.tsv)" = 5
+check "  each row names its URL's file" 0 1 rows_match par1
+check "parallel, same content" 0 15 par par2 n=
+check "  1 file" 0 1 test "$(n_md par2)" = 1
+check "  4 rows" 0 1 test "$(wc -l <par2/index.tsv)" = 5
+check "  3 rows 'same content as'" 0 1 test "$(grep -c '(same content as ' par2/index.tsv)" = 3
 
 check "HTTP 404 -> 1" 1 10 agt-fetch "$U/missing.html"
 expect "says HTTP 404" "HTTP 404"

@@ -15,14 +15,16 @@ its text in NAME.md (pdftotext); a Word file is kept as NAME.docx and converted;
 Content-Type is not trusted alone: a PDF is recognized by its first bytes, a Word file by
 its first bytes and a .docx URL or Word type, HTML and UTF-8 text by the content. Each save
 adds a row to DIR/index.tsv. A URL already in the index, or a download whose content is
-already saved, is not saved again: the existing file's path is printed instead.
+already saved, is not saved again: the existing file's path is printed instead. A number is
+added to NAME if a file it would write exists. Parallel runs may share a DIR.
 
 Options:
   -d DIR      where to save (default ./sources)
   -n NAME     file name stem (default: from the URL's host and path)
   -m MB       refuse downloads larger than MB megabytes (default 20, at least 1)
   -t SECS     download timeout (default 60, at least 1)
-  -f          fetch and save again even if already saved (overwrites that URL's file)
+  -f          fetch and save again even if already saved; overwrites the file saved from
+              this URL, or NAME.md with -n
   -k          also keep the raw HTML as NAME.raw.html
   -h, --help  show this help
 
@@ -30,13 +32,13 @@ Output: the path of the .md file on stdout; a one-line summary on stderr, plus a
 when the page has little text or mentions a login, bot check or paywall: read the file
 before relying on it then.
 
-Needs curl, pandoc and python3; pdftotext and pdfinfo (poppler) for PDF text and title.
+Needs curl, pandoc, python3 and flock; pdftotext and pdfinfo (poppler) for PDF text and title.
 
 Examples:
   agt-fetch https://example.org/article.html
   agt-fetch -n rfc9110 https://www.rfc-editor.org/rfc/rfc9110.html
 
-Exit status: 0 saved or already saved; 1 download or conversion failed, or too large;
+Exit status: 0 saved or already saved; 1 download, conversion or write failed, or too large;
 2 usage error.
 U
 }
@@ -63,33 +65,53 @@ need_pos() { # OPTION VALUE: usage error unless VALUE is a whole number >= 1 (cu
 need_pos -m "$maxmb"; need_pos -t "$tmo"
 maxmb=$((10#$maxmb)) tmo=$((10#$tmo))   # 10#: a leading 0 is not octal
 case $name in */*) agt_misuse "-n NAME must not contain '/'" ;; esac
-for c in curl pandoc python3; do
+for c in curl pandoc python3 flock; do
   command -v "$c" >/dev/null || { echo "agt-fetch: $c is required" >&2; exit 1; }
 done
 
-# DIR/index.tsv: one row per save (fetched, file, sha256, url, title), oldest first
+# DIR/index.tsv: a header line, then one row per save (fetched, file, sha256, url, title), oldest
+# first. Rows are added only while holding a lock on the index (fd 9), so parallel runs are safe.
 mkdir -p -- "$dir" || exit 1
-index=$dir/index.tsv
-[ -s "$index" ] || printf 'fetched\tfile\tsha256\turl\ttitle\n' >"$index"
+index=$dir/index.tsv sha=''
 lookup() { # COLUMN VALUE -> file name in the last index row with VALUE in COLUMN (or nothing)
+  [ -s "$index" ] || return 0
   # the value goes through the environment: awk -v would turn \ sequences into other characters
   AGT_V=$2 awk -F'\t' -v c="$1" 'NR > 1 && $c == ENVIRON["AGT_V"] { f = $2 } END { print f }' "$index"
 }
-# already saved from this URL?
-prev=$(lookup 4 "$url")
-if [ "$force" = 0 ] && [ -n "$prev" ] && [ -e "$dir/$prev" ]; then
-  echo "$dir/$prev"; echo "agt-fetch: already saved $url (use -f to refetch)" >&2; exit 0
-fi
+add_row() { # FILE TITLE: add a row for this fetch to the index (the lock must be held)
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$sha" "$url" "$2" >&9 ||
+    { echo "agt-fetch: could not write $index" >&2; exit 1; }
+}
+# If this URL, or this content (once downloaded and sha is set), is already saved: print the
+# saved file and exit 0. -f skips this.
+exit_if_saved() {
+  [ "$force" = 0 ] || return 0
+  local f
+  f=$(lookup 4 "$url")
+  if [ -n "$f" ] && [ -e "$dir/$f" ]; then
+    echo "$dir/$f"; echo "agt-fetch: already saved $url (use -f to refetch)" >&2; exit 0
+  fi
+  [ -n "$sha" ] || return 0
+  f=$(lookup 3 "$sha")
+  if [ -n "$f" ] && [ -e "$dir/$f" ]; then   # record the URL, keep the old file
+    add_row "$f" "(same content as $f)"
+    echo "$dir/$f"; echo "agt-fetch: identical content already saved as $f" >&2; exit 0
+  fi
+}
+exit_if_saved   # the URL only, before downloading
 
-# download to $tmp/body. -g: [] and {} in the URL are literal, not curl globs.
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/agt-fetch.XXXXXX") || exit 1
-trap 'rm -rf -- "$tmp"' EXIT
+# Work in a hidden directory inside DIR, so finished files are renamed into place in one step.
+# It is removed on exit, also on failure.
+work=$(mktemp -d "$dir/.agt-fetch.XXXXXX") || { echo "agt-fetch: cannot write in $dir" >&2; exit 1; }
+trap 'rm -rf -- "$work"' EXIT
+
+# download to $work/body. -g: [] and {} in the URL are literal, not curl globs.
 maxb=$((maxmb * 1024 * 1024))
 ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
 meta=$(curl -sS -g -L --max-redirs 10 --proto =http,https --proto-redir =http,https \
   --max-time "$tmo" --max-filesize "$maxb" -A "$ua" \
   -H 'Accept: text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8' \
-  -o "$tmp/body" -w '%{http_code}\n%{content_type}\n%{url_effective}' -- "$url")
+  -o "$work/body" -w '%{http_code}\n%{content_type}\n%{url_effective}' -- "$url")
 crc=$?
 if [ "$crc" -ne 0 ]; then
   [ "$crc" -eq 63 ] && echo "agt-fetch: larger than ${maxmb} MB, not saved (raise with -m)" >&2
@@ -97,16 +119,10 @@ if [ "$crc" -ne 0 ]; then
 fi
 { IFS= read -r code; IFS= read -r ctype; IFS= read -r final; } <<<"$meta"   # ctype may be empty
 case $code in 2??) ;; *) echo "agt-fetch: HTTP $code for $url, not saved" >&2; exit 1 ;; esac
-size=$(stat -c %s -- "$tmp/body")
+size=$(stat -c %s -- "$work/body")
 [ "$size" -le "$maxb" ] || { echo "agt-fetch: larger than ${maxmb} MB, not saved" >&2; exit 1; }
 [ "$size" -gt 0 ] || { echo "agt-fetch: empty response from $url" >&2; exit 1; }
-# identical content already saved (from another URL)? Record the URL, keep the old file.
-sha=$(sha256sum -- "$tmp/body" | cut -c1-64)
-same=$(lookup 3 "$sha")
-if [ "$force" = 0 ] && [ -n "$same" ] && [ -e "$dir/$same" ]; then
-  printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$same" "$sha" "$url" "(same content as $same)" >>"$index"
-  echo "$dir/$same"; echo "agt-fetch: identical content already saved as $same" >&2; exit 0
-fi
+sha=$(sha256sum -- "$work/body" | cut -c1-64)
 
 # kind of content: PDF and Word files by their first bytes (whatever the Content-Type says),
 # then the Content-Type, then the content itself: HTML tags, or UTF-8 text without NUL bytes
@@ -119,7 +135,7 @@ except UnicodeDecodeError: sys.exit(1)
 sys.exit(b"\0" in data)' "$1"; }
 lc=${ctype,,} upath=${url%%[?#]*} fpath=${final%%[?#]*}
 upath=${upath,,} fpath=${fpath,,}
-magic=$(head -c 4 -- "$tmp/body" | tr -d '\0')
+magic=$(head -c 4 -- "$work/body" | tr -d '\0')
 if [ "$magic" = %PDF ]; then kind=pdf
 elif [ "$magic" = PK$'\003\004' ] && [[ $lc == *wordprocessingml* || $upath == *.docx || $fpath == *.docx ]]
 then kind=docx
@@ -127,31 +143,18 @@ else
   case $lc in
     *text/html* | *xhtml*) kind=html ;;
     text/* | *json* | */xml* | *+xml* | *csv*) kind=text ;;
-    *) if looks_html "$tmp/body"; then kind=html
-       elif is_text "$tmp/body"; then kind=text
+    *) if looks_html "$work/body"; then kind=html
+       elif is_text "$work/body"; then kind=text
        else kind=other; fi ;;
   esac
 fi
 
-# file name stem: -n, else host+path of the URL; unique within DIR unless refetching the same URL
-if [ -n "$name" ]; then stem=$name
-else
-  stem=${url#*://}; stem=${stem%%[?#]*}; stem=${stem%/}; stem=${stem#www.}
-  stem=$(printf '%s' "$stem" | sed -E 's/\.(html?|php|aspx?|pdf|docx|txt|md)$//; s/[^A-Za-z0-9._-]+/-/g; s/-+/-/g; s/^[-.]+//; s/-+$//' | cut -c1-80)
-fi
-stem=${stem%.md}; [ -n "$stem" ] || stem=page
-if [ "$force" = 1 ] && [ -n "$name" ]; then :
-elif [ "$force" = 1 ] && [ -n "$prev" ]; then stem=${prev%.md}
-else
-  base=$stem i=2
-  while [ -e "$dir/$stem.md" ]; do stem=$base-$i; i=$((i + 1)); done
-fi
-
-# convert to markdown text in $tmp/text.md; keep the original as NAME.EXT unless it is HTML or text
-ext=''
+# convert to markdown text in $work/text.md. ext: keep the original as NAME.EXT. note: no text,
+# NAME.md says why and names the original.
+ext='' note='' raw=''
 case $kind in
   html)
-    python3 -I - "$tmp/body" "$ctype" "$tmp/clean.html" "$tmp/title" <<'PY' || { echo "agt-fetch: could not decode page" >&2; exit 1; }
+    python3 -I - "$work/body" "$ctype" "$work/clean.html" "$work/title" <<'PY' || { echo "agt-fetch: could not decode page" >&2; exit 1; }
 import re, sys, html
 raw = open(sys.argv[1], 'rb').read()
 m = re.search(r'charset=["\']?([\w-]+)', sys.argv[2], re.I) or \
@@ -169,32 +172,80 @@ for tag in ('script', 'style', 'noscript', 'svg', 'template', 'nav', 'footer', '
 open(sys.argv[3], 'w', encoding='utf-8').write(text)
 open(sys.argv[4], 'w', encoding='utf-8').write(title)
 PY
-    pandoc -f html -t gfm-raw_html --wrap=none -o "$tmp/text.md" "$tmp/clean.html" 2>"$tmp/err" ||
-      { echo "agt-fetch: pandoc failed: $(head -c 300 "$tmp/err")" >&2; exit 1; }
-    [ "$keep" = 1 ] && cp -- "$tmp/body" "$dir/$stem.raw.html" ;;
+    pandoc -f html -t gfm-raw_html --wrap=none -o "$work/text.md" "$work/clean.html" 2>"$work/err" ||
+      { echo "agt-fetch: pandoc failed: $(head -c 300 "$work/err")" >&2; exit 1; }
+    [ "$keep" = 1 ] && raw=1 ;;
   pdf)
     ext=pdf
-    if command -v pdftotext >/dev/null; then pdftotext -layout -- "$tmp/body" "$tmp/text.md" 2>/dev/null || : >"$tmp/text.md"
-    else echo "(pdftotext not installed: text not extracted; read $stem.pdf)" >"$tmp/text.md"; fi
-    command -v pdfinfo >/dev/null && pdfinfo -- "$tmp/body" 2>/dev/null | sed -n 's/^Title: *//p' >"$tmp/title" ;;
+    if command -v pdftotext >/dev/null; then pdftotext -layout -- "$work/body" "$work/text.md" 2>/dev/null || : >"$work/text.md"
+    else note="pdftotext not installed: text not extracted"; fi
+    command -v pdfinfo >/dev/null && pdfinfo -- "$work/body" 2>/dev/null | sed -n 's/^Title: *//p' >"$work/title" ;;
   docx)
     ext=docx
-    pandoc -f docx -t gfm --wrap=none -o "$tmp/text.md" "$tmp/body" 2>/dev/null ||
-      echo "(conversion failed; read $stem.docx)" >"$tmp/text.md" ;;
+    pandoc -f docx -t gfm --wrap=none -o "$work/text.md" "$work/body" 2>/dev/null || note="conversion failed" ;;
   text)
-    cp -- "$tmp/body" "$tmp/text.md" ;;
+    cp -- "$work/body" "$work/text.md" || exit 1 ;;
   other)
     # extension from the last part of the URL path; never md, the name of the text file
     ext=${upath#*://}; case $ext in */*) ext=${ext##*/} ;; *) ext='' ;; esac
     case $ext in *.*) ext=$(printf '%s' "${ext##*.}" | tr -cd 'a-z0-9' | cut -c1-6) ;; *) ext='' ;; esac
     case $ext in '' | md) ext=bin ;; esac
-    echo "(binary content, ${ctype:-no Content-Type}: not converted; the original is $stem.$ext)" >"$tmp/text.md" ;;
+    note="binary content, ${ctype:-no Content-Type}: not converted" ;;
 esac
-[ -n "$ext" ] && cp -- "$tmp/body" "$dir/$stem.$ext"
-[ -f "$tmp/title" ] || : >"$tmp/title"
+[ -f "$work/title" ] || : >"$work/title"
 
-# write DIR/NAME.md (header, then text) and add its row to the index
-python3 -I - "$url" "$final" "$ctype" "$sha" "$tmp/title" "$tmp/text.md" "$tmp/out.md" "${ext:+$stem.$ext}" <<'PY' || exit 1
+# From here to the end, hold the lock on the index: parallel runs could otherwise pick the same
+# name, or save the same URL or content twice. An empty index (as made by agt-ws init) gets
+# its header line.
+exec 9>>"$index" || { echo "agt-fetch: cannot write $index" >&2; exit 1; }
+flock 9 || { echo "agt-fetch: cannot lock $index" >&2; exit 1; }
+if [ ! -s "$index" ]; then
+  printf 'fetched\tfile\tsha256\turl\ttitle\n' >&9 || { echo "agt-fetch: could not write $index" >&2; exit 1; }
+fi
+exit_if_saved   # again: a parallel run may have saved this URL or content meanwhile
+
+# file name stem: -n, else host+path of the URL
+if [ -n "$name" ]; then stem=$name
+else
+  stem=${url#*://}; stem=${stem%%[?#]*}; stem=${stem%/}; stem=${stem#www.}
+  stem=$(printf '%s' "$stem" | sed -E 's/\.(html?|php|aspx?|pdf|docx|txt|md)$//; s/[^A-Za-z0-9._-]+/-/g; s/-+/-/g; s/^[-.]+//; s/-+$//' | cut -c1-80)
+fi
+stem=${stem%.md}; [ -n "$stem" ] || stem=page
+reserved() { # STEM: true if a file this save would write is the index or the WebFetch log
+  local f
+  for f in "$1.md" ${ext:+"$1.$ext"} ${raw:+"$1.raw.html"}; do
+    case $f in index.tsv | fetch-log.jsonl) return 0 ;; esac
+  done
+  return 1
+}
+taken() { # STEM: true if reserved, or a file this save would write exists
+  reserved "$1" && return 0
+  local f
+  for f in "$1.md" ${ext:+"$1.$ext"} ${raw:+"$1.raw.html"}; do [ -e "$dir/$f" ] && return 0; done
+  return 1
+}
+from_url() { # FILE: true if FILE's header says it was saved from $url (url: as JSON, as written below)
+  local want
+  want=$(python3 -I -c 'import json, sys; print("url: " + json.dumps(sys.argv[1], ensure_ascii=False))' "$url")
+  sed -n '2,/^---$/p' -- "$1" | grep -qxF -- "$want"
+}
+# -f overwrites NAME.md, or the file saved from this URL: the last index row for the URL may be
+# a "same content as" row that names another URL's file, which is left alone
+reuse=''
+if [ "$force" = 1 ] && [ -n "$name" ]; then reuse=$stem
+elif [ "$force" = 1 ]; then
+  prev=$(lookup 4 "$url")
+  [ -n "$prev" ] && [ -f "$dir/$prev" ] && from_url "$dir/$prev" && reuse=${prev%.md}
+fi
+if [ -n "$reuse" ] && ! reserved "$reuse"; then stem=$reuse
+else
+  base=$stem i=2
+  while taken "$stem"; do stem=$base-$i; i=$((i + 1)); done
+fi
+[ -z "$note" ] || echo "($note; the original is $stem.$ext)" >"$work/text.md"
+
+# write NAME.md (header, then text) in the work directory
+python3 -I - "$url" "$final" "$ctype" "$sha" "$work/title" "$work/text.md" "$work/out.md" "${ext:+$stem.$ext}" <<'PY' || exit 1
 import json, sys, datetime
 url, final, ctype, sha, tfile, body, out, orig = sys.argv[1:9]
 title = open(tfile, encoding='utf-8', errors='replace').read().strip()
@@ -208,17 +259,25 @@ hdr.append('---')
 text = open(body, encoding='utf-8', errors='replace').read()
 open(out, 'w', encoding='utf-8').write('\n'.join(hdr) + '\n\n' + text.strip() + '\n')
 PY
-mv -f -- "$tmp/out.md" "$dir/$stem.md"
-title=$(tr '\t\n' '  ' <"$tmp/title" | sed 's/ *$//' | cut -c1-200)
-printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$stem.md" "$sha" "$url" "$title" >>"$index"
+
+# move the files into place (the original first, NAME.md last), then add the index row
+put() { # FILE NAME: rename FILE from the work directory to DIR/NAME
+  mv -fT -- "$1" "$dir/$2" || { echo "agt-fetch: could not write $dir/$2" >&2; exit 1; }
+}
+[ -z "$ext" ] || put "$work/body" "$stem.$ext"
+[ -z "$raw" ] || put "$work/body" "$stem.raw.html"
+put "$work/out.md" "$stem.md"
+title=$(tr '\t\n' '  ' <"$work/title" | sed 's/ *$//' | cut -c1-200)
+add_row "$stem.md" "$title"
+exec 9>&-   # release the lock
 
 # report; warn when the text looks too short or like a login/bot/paywall page
-words=$(wc -w <"$tmp/text.md")
+words=$(wc -w <"$work/text.md")
 echo "$dir/$stem.md"
 echo "agt-fetch: saved $dir/$stem.md ($kind, $words words${ext:+, original $stem.$ext})" >&2
 warn=''
 [ "$kind" = html ] || [ "$kind" = pdf ] && [ "$words" -lt 150 ] && warn="only $words words"
-grep -qiE -m1 'just a moment|enable javascript|verify you are (a )?human|captcha|access denied|sign in to continue|subscribe to (continue|read)' -- "$tmp/text.md" &&
+grep -qiE -m1 'just a moment|enable javascript|verify you are (a )?human|captcha|access denied|sign in to continue|subscribe to (continue|read)' -- "$work/text.md" &&
   warn="${warn:+$warn; }page text mentions a bot check, login or paywall"
 [ -n "$warn" ] && echo "agt-fetch: WARNING $warn: check $dir/$stem.md before relying on it" >&2
 exit 0
