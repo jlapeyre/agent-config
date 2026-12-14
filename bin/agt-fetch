@@ -58,12 +58,7 @@ shift $((OPTIND - 1))
 [ $# -eq 1 ] || agt_misuse "one URL at a time"
 url=$1
 case $url in http://* | https://*) ;; *) agt_misuse "not an http(s) URL: $url" ;; esac
-need_pos() { # OPTION VALUE: usage error unless VALUE is a whole number >= 1 (curl takes 0 as "no limit")
-  agt_need_int "$1" "$2"
-  [ "$((10#$2))" -ge 1 ] || agt_misuse "$1 needs a whole number of at least 1, not '$2'"
-}
-need_pos -m "$maxmb"; need_pos -t "$tmo"
-maxmb=$((10#$maxmb)) tmo=$((10#$tmo))   # 10#: a leading 0 is not octal
+agt_need_pos -m "$maxmb"; agt_need_pos -t "$tmo"   # at least 1: curl takes 0 as "no limit"
 case $name in */*) agt_misuse "-n NAME must not contain '/'" ;; esac
 for c in curl pandoc python3 flock; do
   command -v "$c" >/dev/null || { echo "agt-fetch: $c is required" >&2; exit 1; }
