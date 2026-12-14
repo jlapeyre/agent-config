@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (unreleased)
+## 0.3.0 (2026-12-14)
 - Repo grows from the `agt` toolkit into dotfiles for coding-agent configuration, installed by symlinks.
 - New layout: `shared/AGENTS.md` (vendor-neutral global instructions), `claude/CLAUDE.md` (imports
   `@~/.agents/AGENTS.md`, then Claude Code-only rules), `claude/agents/deep-worker.md`,
