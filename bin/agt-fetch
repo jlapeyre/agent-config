@@ -9,9 +9,9 @@ usage: agt-fetch [-d DIR] [-n NAME] [-m MB] [-t SECS] [-f] [-k] URL
 Save a web page as markdown, so an agent can read and cite the page itself rather than a
 summary of it. Writes DIR/NAME.md: a header (url, final_url after redirects, fetched time,
 content_type, sha256, title), then the text. HTML is converted with pandoc after scripts,
-styles, navigation, footers and forms are dropped. A PDF is kept as NAME.pdf with its text
-in NAME.md (pdftotext); a Word file is kept as NAME.docx and converted; other binary files
-are kept as NAME.EXT. Each save adds a row to DIR/index.tsv. A URL already in the index, or
+styles, navigation, footers and drop-down lists are dropped. A PDF is kept as NAME.pdf with
+its text in NAME.md (pdftotext); a Word file is kept as NAME.docx and converted; other binary
+files are kept as NAME.EXT. Each save adds a row to DIR/index.tsv. A URL already in the index, or
 a download whose content is already saved, is not saved again: the existing file's path is
 printed instead.
 
@@ -146,7 +146,9 @@ try: text = raw.decode(cs, errors='replace')
 except LookupError: text = raw.decode('utf-8', errors='replace')
 t = re.search(r'<title[^>]*>(.*?)</title>', text, re.I | re.S)
 title = ' '.join(html.unescape(t.group(1)).split()) if t else ''
-for tag in ('script', 'style', 'noscript', 'svg', 'template', 'nav', 'footer', 'iframe', 'form'):
+# not <form>: some sites (ASP.NET) wrap the whole page in one. pandoc drops the form controls,
+# except the options of a <select>, dropped here.
+for tag in ('script', 'style', 'noscript', 'svg', 'template', 'nav', 'footer', 'iframe', 'select'):
     text = re.sub(r'<%s\b.*?</%s\s*>' % (tag, tag), ' ', text, flags=re.I | re.S)
 open(sys.argv[3], 'w', encoding='utf-8').write(text)
 open(sys.argv[4], 'w', encoding='utf-8').write(title)

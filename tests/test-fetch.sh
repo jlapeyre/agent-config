@@ -17,6 +17,14 @@ cp "$d/www/page.html" "$d/www/copy.html"
 echo '<html><head><title>Tiny</title></head><body><p>Please enable JavaScript</p></body></html>' >"$d/www/tiny.html"
 echo 'plain text' >"$d/www/notes.txt"
 head -c 1200000 /dev/zero | tr '\0' a >"$d/www/big.txt"
+# ASP.NET WebForms style: the whole page is inside one <form>
+{ echo '<!DOCTYPE html><html><head><title>WebForms</title></head><body>'
+  echo '<form method="post" action="./article.aspx" id="aspnetForm">'
+  echo '<input type="hidden" name="__VIEWSTATE" value="dDwtMTA4MzE0MjEwNTs7Pg==" />'
+  echo '<select name="lang"><option>OptionOne</option><option>OptionTwo</option></select>'
+  echo '<h1>Article</h1><p>'
+  for i in $(seq 200); do printf 'formword%d ' "$i"; done
+  echo '</p></form></body></html>'; } >"$d/www/form.html"
 
 # the server picks a free port and writes it to $d/port once it is listening
 python3 -I "$T_ROOT/tests/fetch-server.py" "$d/www" "$d/port" & pids+=($!)
@@ -73,6 +81,12 @@ check "backslash in the URL" 0 10 agt-fetch -d url "$U/page.html?x=a\\b&uniq=bac
 check "  again: found as already saved" 0 10 agt-fetch -d url "$U/page.html?x=a\\b&uniq=backslash"
 expect "  says already saved" "already saved $U/page.html?x=a\\b"
 check "redirect to file:// refused" 1 10 agt-fetch -d url "$U/page.html?to=file:///etc/hostname"
+
+check "page inside a <form> (ASP.NET)" 0 10 agt-fetch -d form "$U/form.html"
+out=$T_OUT
+check "  article text kept" 0 1 grep -q formword200 "form/$H-form.md"
+check "  no short-page warning" 1 1 grep -q WARNING <<<"$out"
+check "  drop-down options dropped" 1 1 grep -q OptionOne "form/$H-form.md"
 
 check "HTTP 404 -> 1" 1 10 agt-fetch "$U/missing.html"
 expect "says HTTP 404" "HTTP 404"
