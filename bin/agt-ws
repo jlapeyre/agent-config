@@ -10,15 +10,17 @@ usage: agt-ws init [DIR]
 Set up, or check on, a research workspace in DIR (default: the current directory): a
 folder where an agent saves its sources with agt-fetch, keeps notes, and writes a report.
 
-  init    Create DIR/sources (saved pages), DIR/notes (with a findings.md template) and
-          DIR/work (scratch, added to DIR/.gitignore), and a CLAUDE.md with the workspace
-          rules for the agent. Never overwrites anything: if CLAUDE.md exists without the
-          rules, they are printed for you to add.
+  init    Create DIR/sources (saved pages, listed in sources/index.tsv), DIR/notes (with
+          a findings.md template) and DIR/work (scratch, added to DIR/.gitignore), and a
+          CLAUDE.md with the workspace rules for the agent. Never overwrites anything: if
+          CLAUDE.md exists without the rules, they are printed for you to add. The
+          agt-log-web hook logs only where sources/index.tsv exists.
   status  Show each folder's size and file count, free disk space, the newest files, how
           many pages were saved and how many WebFetch/WebSearch calls were logged (by the
           agt-log-web hook), and the saved sources that no note or report (top-level .md
-          file) mentions. Warns when the workspace is over $AGT_WS_WARN_MB megabytes
-          (default 2048) or the disk is more than 95% full.
+          file) mentions by file name or URL as a whole word (foo-2 does not mention foo).
+          Warns when the workspace is over $AGT_WS_WARN_MB megabytes (default 2048) or the
+          disk is more than 95% full.
 
 Options:
   -h, --help  show this help
@@ -60,9 +62,15 @@ R
 # init: folders, findings template, work/ in .gitignore, CLAUDE.md; never overwrites a file
 if [ "$cmd" = init ]; then
   mkdir -p -- "$d/sources" "$d/notes" "$d/work" || exit 1
+  # an empty index marks the workspace for agt-log-web; agt-fetch adds the header row
+  [ -e "$d/sources/index.tsv" ] || : >"$d/sources/index.tsv"
   [ -e "$d/notes/findings.md" ] || printf '# Findings\n\n<!-- claim | supporting excerpt | source file | used in report? -->\n' >"$d/notes/findings.md"
-  touch -- "$d/.gitignore"
-  grep -qx 'work/' -- "$d/.gitignore" || echo 'work/' >>"$d/.gitignore"
+  gi=$d/.gitignore
+  if ! grep -qxE '/?work/?' -- "$gi" 2>/dev/null; then   # work/ not ignored yet
+    # end an unterminated last line first, or work/ would be glued onto it
+    [ -s "$gi" ] && [ -n "$(tail -c 1 -- "$gi")" ] && echo >>"$gi"
+    echo 'work/' >>"$gi"
+  fi
   if [ ! -e "$d/CLAUDE.md" ]; then
     { echo "# $(basename -- "$(readlink -f -- "$d")")"; echo; rules; } >"$d/CLAUDE.md"
     echo "agt-ws: created sources/ notes/ work/ and CLAUDE.md in $d"
@@ -89,30 +97,56 @@ read -r pct avail < <(df -P -m -- "$d" | awk 'NR == 2 { sub("%", "", $5); print 
 echo "  total    $total MB; disk ${pct}% used, ${avail} MB free"
 [ "$total" -gt "${AGT_WS_WARN_MB:-2048}" ] && echo "  WARNING: workspace is over ${AGT_WS_WARN_MB:-2048} MB"
 [ "$pct" -gt 95 ] && echo "  WARNING: disk is ${pct}% full"
-[ -f "$d/sources/index.tsv" ] && echo "  sources indexed: $(($(wc -l <"$d/sources/index.tsv") - 1)) fetches"
+[ -f "$d/sources/index.tsv" ] && echo "  sources indexed: $(tail -n +2 -- "$d/sources/index.tsv" | wc -l) fetches"
 [ -f "$d/sources/fetch-log.jsonl" ] && echo "  WebFetch/WebSearch calls logged: $(wc -l <"$d/sources/fetch-log.jsonl")"
 
 echo "newest files:"
 find "$d" -path "$d/.git" -prune -o -type f -printf '%TY-%Tm-%Td %TH:%TM  %s\t%P\n' 2>/dev/null |
   sort -r | head -n 8 | awk -F'\t' '{ split($1, a, "  "); printf "  %s  %8d  %s\n", a[1], a[2], $2 }'
 
-# sources that nothing in notes/ or the top-level .md files (the report) mentions, by file stem or URL
+# Sources that nothing in notes/ or the top-level .md files (the report) mentions. A source is
+# mentioned by its file name (NAME or NAME.md) or its URL, as a whole word: `foo` is not
+# mentioned by `foo-2` or `foobar`, nor https://x.org/a by https://x.org/a-2 or https://x.org/a/b.
 if [ -d "$d/sources" ]; then
   refs=$(mktemp) || exit 1
   trap 'rm -f -- "$refs"' EXIT
   { find "$d/notes" -type f -name '*.md' -print0 2>/dev/null
     find "$d" -maxdepth 1 -type f -name '*.md' ! -name CLAUDE.md -print0; } | xargs -0r cat -- >"$refs"
-  unused=() n=0
-  for s in "$d"/sources/*.md; do
+  for s in "$d"/sources/*.md; do   # one line per source: NAME <tab> URL from its header
     [ -e "$s" ] || continue
-    n=$((n + 1)); b=$(basename -- "$s" .md)
-    u=$(sed -n '2,8s/^url: "\(.*\)"$/\1/p' -- "$s" | head -n 1)
-    grep -qF -- "$b" "$refs" && continue
-    [ -n "$u" ] && grep -qF -- "$u" "$refs" && continue
-    unused+=("$b")
-  done
-  echo "sources not mentioned in notes/ or the report: ${#unused[@]} of $n"
-  for b in "${unused[@]:0:20}"; do echo "  $b"; done
-  [ ${#unused[@]} -gt 20 ] && echo "  ... and $((${#unused[@]} - 20)) more"
+    printf '%s\t%s\n' "$(basename -- "$s" .md)" "$(sed -n '2,8s/^url: "\(.*\)"$/\1/p' -- "$s" | head -n 1)"
+  done | awk -F'\t' -v refs="$refs" '
+    BEGIN { while ((getline l < refs) > 0) lines[++nl] = l }
+    # at(LINE, S, ISURL): S occurs in LINE as a whole word. A name must not have a name
+    # character (letter, digit, . _ -) just before it, nor a letter, digit, _ or - just after
+    # it or after a .md that follows it. A URL must not be followed by a character that
+    # would continue its path; a trailing / and a sentence-ending full stop are allowed.
+    function at(line, s, isurl,   off, p, rest, c) {
+      if (!index(line, s)) return 0
+      for (off = 0; (p = index(substr(line, off + 1), s)) > 0; off += p) {
+        rest = substr(line, off + p + length(s))
+        if (isurl) {
+          sub(/^\//, "", rest); c = substr(rest, 1, 1)
+          if (c == ".") c = substr(rest, 2, 1)
+          if (c !~ /[A-Za-z0-9_~%\/-]/) return 1
+        } else {
+          if (off + p > 1 && substr(line, off + p - 1, 1) ~ /[A-Za-z0-9._-]/) continue
+          if (substr(rest, 1, 3) == ".md") rest = substr(rest, 4)
+          if (substr(rest, 1, 1) !~ /[A-Za-z0-9_-]/) return 1
+        }
+      }
+      return 0
+    }
+    function mentioned(name, url,   i) {
+      for (i = 1; i <= nl; i++)
+        if (at(lines[i], name, 0) || (url != "" && at(lines[i], url, 1))) return 1
+      return 0
+    }
+    { n++; url = $2; sub(/\/+$/, "", url); if (!mentioned($1, url)) unused[++k] = $1 }
+    END {
+      print "sources not mentioned in notes/ or the report: " k + 0 " of " n + 0
+      for (i = 1; i <= k && i <= 20; i++) print "  " unused[i]
+      if (k > 20) print "  ... and " k - 20 " more"
+    }'
 fi
 exit 0

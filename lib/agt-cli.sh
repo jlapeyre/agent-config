@@ -33,8 +33,17 @@ agt_other_opt() { # OPT: handle a getopts result the loop did not match (uses OP
   esac
 }
 
-agt_need_int() { # OPTION VALUE: usage error unless VALUE is a whole number
-  case $2 in '' | *[!0-9]*) agt_misuse "$1 needs a whole number, not '$2'" ;; esac
+# Leading zeros are refused, not stripped: bash arithmetic reads 010 as octal 8 and fails on 08.
+agt_need_int() { # OPTION VALUE: usage error unless VALUE is a whole number (0, 1, 2, ...)
+  case $2 in
+    '' | *[!0-9]*) agt_misuse "$1 needs a whole number, not '$2'" ;;
+    0?*) agt_misuse "$1 needs a whole number without leading zeros, not '$2'" ;;
+  esac
+}
+
+agt_need_pos() { # OPTION VALUE: usage error unless VALUE is a whole number >= 1
+  agt_need_int "$1" "$2"
+  [ "$2" != 0 ] || agt_misuse "$1 needs a whole number of at least 1, not '$2'"
 }
 
 agt_need_num() { # OPTION VALUE: usage error unless VALUE is a number >= 0 (fractions allowed)

@@ -44,7 +44,7 @@ case $kind in
     agt_need_int port "$1"
     test_cond() { (exec 3<>"/dev/tcp/127.0.0.1/$1") 2>/dev/null; } ;;
   http) [ $# -eq 1 ] || agt_misuse "http needs one argument: a URL"
-    test_cond() { curl -fsS -o /dev/null --max-time 5 "$1" 2>/dev/null; } ;;
+    test_cond() { curl -fsS --globoff -o /dev/null --max-time 5 "$1" 2>/dev/null; } ;;
   file) [ $# -eq 1 ] || agt_misuse "file needs one argument: a path"
     test_cond() { [ -e "$1" ]; } ;;
   log) [ $# -eq 2 ] || agt_misuse "log needs two arguments: FILE REGEX"

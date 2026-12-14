@@ -41,6 +41,16 @@ allow 'wait $pid'
 allow 'while pgrep -f foo; do sleep 1; done  # agt-guard: allow'
 allow 'git commit -m "fix while pgrep -f loop"'
 
+# regression: everything after the loop keyword was scanned, so a one-off pgrep -f after an
+# unrelated loop was denied. Only the loop (up to its matching done) counts now.
+allow 'while read l; do echo "$l"; done < file; pgrep -f myjob'
+allow 'while read l; do echo "$l"; done; ps aux | grep myjob'
+allow $'until make; do sleep 1; done\npgrep -f myjob'
+allow 'while read l; do echo done; done; pgrep -f myjob'
+deny 'while true; do for i in 1 2; do echo $i; done; pgrep -f myjob || break; sleep 1; done'
+deny 'while read l; do echo "$l"; done < f; while pgrep -f myjob; do sleep 1; done'
+deny 'while pgrep -f myjob; do sleep 1'   # no done (unfinished): scan to the end
+
 # fail open
 check "fail-open: bad JSON" 0 5 bash -c "echo 'not json {' | $G"
 check "fail-open: empty stdin" 0 5 bash -c "$G </dev/null"

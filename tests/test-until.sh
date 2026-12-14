@@ -28,6 +28,8 @@ check "port closed -> 124" 124 4 agt-until -t 2 -i 1 port "$port"
 check "port opens" 0 6 agt-until -t 5 -i 1 port "$port"
 check "http 200" 0 6 agt-until -t 5 -i 1 http "http://127.0.0.1:$port/"
 check "http 404 -> 124" 124 5 agt-until -t 2 -i 1 http "http://127.0.0.1:$port/nope"
+# regression: curl took [] and {} in the URL as glob patterns ("bad range") and never succeeded
+check "http URL with [] and {}" 0 3 agt-until -t 2 -i 1 http "http://127.0.0.1:$port/?q=[1]{a}"
 
 check "no args -> 2" 2 1 agt-until
 check "bad kind -> 2" 2 1 agt-until bogus x

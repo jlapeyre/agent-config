@@ -13,11 +13,16 @@ check "folders made" 0 1 test -d "$d/ws/sources" -a -d "$d/ws/notes" -a -d "$d/w
 check "findings template" 0 1 grep -q '^# Findings' "$d/ws/notes/findings.md"
 check "CLAUDE.md has the rules" 0 1 grep -qxF '## Workspace rules (agt-ws)' "$d/ws/CLAUDE.md"
 check "work/ ignored" 0 1 grep -qx 'work/' "$d/ws/.gitignore"
+check "empty sources/index.tsv (workspace marker)" 0 1 test -f "$d/ws/sources/index.tsv" -a ! -s "$d/ws/sources/index.tsv"
+check "status: empty index counts 0 fetches" 0 3 agt-ws status "$d/ws"
+expect "0 fetches, not -1" "sources indexed: 0 fetches"
 echo "my note" >>"$d/ws/notes/findings.md"
 check "init again" 0 2 agt-ws init "$d/ws"
 expect "rules already there" "already has the workspace rules"
 check "one work/ line" 0 1 test "$(grep -cx 'work/' "$d/ws/.gitignore")" = 1
 check "findings not overwritten" 0 1 grep -qx "my note" "$d/ws/notes/findings.md"
+printf 'fetched\tfile\n' >"$d/ws/sources/index.tsv"
+check "index.tsv not overwritten" 0 2 bash -c 'agt-ws init "$1" >/dev/null && grep -q fetched "$1/sources/index.tsv"' _ "$d/ws"
 mkdir "$d/own"; echo "# mine" >"$d/own/CLAUDE.md"
 check "init with own CLAUDE.md" 0 2 agt-ws init "$d/own"
 expect "not changed, rules printed" "exists, so it was not changed"
@@ -25,6 +30,13 @@ expect "rules in output" "## Workspace rules (agt-ws)"
 check "own CLAUDE.md untouched" 0 1 test "$(cat "$d/own/CLAUDE.md")" = "# mine"
 (cd "$d/own" && rm -rf sources notes work .gitignore)
 check "DIR defaults to ." 0 2 bash -c 'cd "$1" && agt-ws init >/dev/null && test -d sources' _ "$d/own"
+# regression: with no final newline in .gitignore, work/ was glued to the last line (buildwork/)
+mkdir "$d/gi1"; printf 'build' >"$d/gi1/.gitignore"
+check "init: .gitignore without final newline" 0 2 agt-ws init "$d/gi1"
+check "last line kept, work/ on its own line" 0 1 test "$(cat "$d/gi1/.gitignore")" = $'build\nwork/'
+mkdir "$d/gi2"; printf 'build\n/work\n' >"$d/gi2/.gitignore"
+check "init: work already ignored as /work" 0 2 agt-ws init "$d/gi2"
+check "no second work entry" 0 1 test "$(cat "$d/gi2/.gitignore")" = $'build\n/work'
 
 # status: sources mentioned by stem (in notes/) or by URL (in a top-level report) count as used
 printf -- '---\nurl: "https://example.org/alpha"\n---\ntext\n' >"$d/ws/sources/alpha.md"
@@ -39,6 +51,22 @@ expect "unused count" "sources not mentioned in notes/ or the report: 1 of 3"
 expect "unused listed" "  gamma"
 case $T_OUT in *"  alpha"* | *"  beta"*) T_FAIL=$((T_FAIL + 1)); echo "FAIL used source listed as unused";;
   *) T_PASS=$((T_PASS + 1)); echo "ok   used sources not listed";; esac
+# regression: plain substring match counted foo as used when notes cited foo-2, page when they
+# said "pages", and a URL when a longer one started with it
+agt-ws init "$d/bw" >/dev/null
+src() { printf -- '---\nurl: "%s"\n---\ntext\n' "$2" >"$d/bw/sources/$1.md"; }
+src foo https://example.org/foo; src foo-2 https://example.org/foo2; src page https://example.com/
+src delta https://example.org/delta; src eps https://example.org/eps/; src zeta https://example.org/z
+printf 'see foo-2 for the numbers\ntwo pages say so\nsee sources/zeta.md\n' >>"$d/bw/notes/findings.md"
+echo "Compare https://example.org/delta-2 and (https://example.org/eps)." >"$d/bw/report.md"
+check "status: whole-word matches" 0 3 agt-ws status "$d/bw"
+expect "unused count" "sources not mentioned in notes/ or the report: 3 of 6"
+for b in foo page delta; do expect "$b unused" "$(printf '\n  %s\n' "$b")"; done
+case $T_OUT in *$'\n  foo-2'* | *$'\n  eps'* | *$'\n  zeta'*) T_FAIL=$((T_FAIL + 1)); echo "FAIL cited source listed as unused";;
+  *) T_PASS=$((T_PASS + 1)); echo "ok   foo-2, eps (URL with / and .), zeta (sources/zeta.md) used";; esac
+agt-ws init "$d/empty" >/dev/null
+check "status: no sources" 0 3 agt-ws status "$d/empty"
+expect "0 of 0" "sources not mentioned in notes/ or the report: 0 of 0"
 check "status warns over AGT_WS_WARN_MB" 0 3 env AGT_WS_WARN_MB=-1 agt-ws status "$d/ws"
 expect "size warning" "WARNING: workspace is over -1 MB"
 check "status: not a workspace -> 1" 1 2 agt-ws status "$d/own/work"
@@ -50,7 +78,7 @@ check "unknown command -> 2" 2 1 agt-ws clean
 check "too many args -> 2" 2 1 agt-ws init a b
 check "option as DIR -> 2" 2 1 agt-ws status -x
 
-# agt-log-web: logs to sources/fetch-log.jsonl in $CLAUDE_PROJECT_DIR, else the hook's cwd
+# agt-log-web: logs to sources/fetch-log.jsonl in $CLAUDE_PROJECT_DIR, else the event's cwd
 ev='{"session_id":"s1","cwd":"%s","tool_name":"WebFetch","tool_input":{"url":"https://example.org"},"tool_response":"summary"}'
 log=$d/ws/sources/fetch-log.jsonl
 # shellcheck disable=SC2059
@@ -64,4 +92,14 @@ check "hook falls back to the event cwd" 0 1 test "$(wc -l <"$log")" = 2
 check "hook: no sources/ -> nothing, exit 0" 0 2 bash -c 'printf "$1" "$2" | CLAUDE_PROJECT_DIR=$2 "$3"; test ! -e "$2/sources"' _ "$ev" "$d/own/work" "$H"
 check "hook: bad JSON -> exit 0" 0 2 bash -c 'echo "not json" | CLAUDE_PROJECT_DIR=$1 "$2"' _ "$d/ws" "$H"
 check "hook: bad JSON logs nothing" 0 1 test "$(wc -l <"$log")" = 2
+# regression: any sources/ directory (common in code repos) was taken for a workspace, and
+# every tool call was logged when the hook was registered without a matcher
+mkdir -p "$d/repo/sources"
+check "hook: sources/ without index.tsv -> nothing" 0 2 bash -c 'printf "$1" "$2" | CLAUDE_PROJECT_DIR=$2 "$3"; test ! -e "$2/sources/fetch-log.jsonl"' _ "$ev" "$d/repo" "$H"
+bash_ev='{"session_id":"s1","cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":"x"}'
+check "hook: other tool -> nothing, no stdout" 0 2 bash -c 'out=$(printf "$1" "$2" | CLAUDE_PROJECT_DIR=$2 "$3") && test -z "$out"' _ "$bash_ev" "$d/ws" "$H"
+check "hook: other tool not logged" 0 1 test "$(wc -l <"$log")" = 2
+check "hook: WebSearch logged, no stdout" 0 2 bash -c 'out=$(printf "$1" "$2" | sed s/WebFetch/WebSearch/ | CLAUDE_PROJECT_DIR=$2 "$3") && test -z "$out"' _ "$ev" "$d/ws" "$H"
+check "hook: WebSearch line added" 0 1 test "$(wc -l <"$log")" = 3
+check "hook: JSON array -> exit 0" 0 2 bash -c 'echo "[1]" | CLAUDE_PROJECT_DIR=$1 "$2"' _ "$d/ws" "$H"
 t_done

@@ -39,6 +39,23 @@ nl=$'\n'
 loop_re="(^|[;&|({$nl])[[:space:]]*(while|until)[[:space:]]|-[a-zA-Z]*c[[:space:]]+['\"][[:space:]]*(while|until)[[:space:]]"
 pgrep_re="pgrep[[:space:]]+([^;&|)$nl]*)"
 psgrep_re="(^|[^[:alnum:]_-])ps([[:space:]][^|;&$nl]*)?\|[[:space:]]*grep[[:space:]]+([^|;&)$nl]*)"
+# A loop keyword or `done` in command position (also right after do, then or else).
+kw_re="(^|[;&|({$nl]|(^|[^[:alnum:]_-])(do|then|else))[[:space:]]*(while|until|for|select|done)([^[:alnum:]_-]|$)"
+
+# loop_body TEXT: print TEXT (what follows a loop keyword) up to the `done` that closes that
+# loop, counting nested loops; all of TEXT if there is no such `done`. Rough: a `done` inside
+# quotes also counts, which can only cut the body short, so the command is allowed (fail open).
+loop_body() {
+  local rest=$1 depth=1 m
+  while [[ $rest =~ $kw_re ]]; do
+    m=${BASH_REMATCH[0]}; m=${m%"${BASH_REMATCH[5]}"}   # leave the char after the keyword
+    rest=${rest#*"$m"}
+    if [ "${BASH_REMATCH[4]}" = 'done' ]; then
+      depth=$((depth - 1)); [ $depth = 0 ] && break
+    else depth=$((depth + 1)); fi
+  done
+  if [ $depth = 0 ]; then printf '%s' "${1%"$rest"}"; else printf '%s' "$1"; fi
+}
 
 # unsafe_args ARGS: succeed if pgrep args use -f without -x and a non-bracketed pattern
 unsafe_pgrep() {
@@ -79,12 +96,13 @@ rest=$cmd
 hit=
 while [[ $rest =~ $loop_re ]]; do
   rest=${rest#*"${BASH_REMATCH[0]}"}
-  scan=$rest
+  body=$(loop_body "$rest")   # the loop's condition and body, not what follows the loop
+  scan=$body
   while [[ $scan =~ $pgrep_re ]]; do
     if unsafe_pgrep "${BASH_REMATCH[1]}"; then hit="pgrep -f"; break 2; fi
     scan=${scan#*"${BASH_REMATCH[0]}"}
   done
-  scan=$rest
+  scan=$body
   while [[ $scan =~ $psgrep_re ]]; do
     if unsafe_grep "${BASH_REMATCH[3]}" "${BASH_REMATCH[0]}"; then hit="ps | grep"; break 2; fi
     scan=${scan#*"${BASH_REMATCH[0]}"}

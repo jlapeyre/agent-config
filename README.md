@@ -4,6 +4,10 @@ Vendor-neutral configuration and helper scripts for coding agents, kept under gi
 `$HOME` as symlinks, so editing a file in the checkout changes the live configuration. Claude
 Code-specific parts are under `claude/`.
 
+Requirements: Linux, bash 4.4+ and GNU tools (coreutils, findutils, sed, procps). The `agt`
+scripts use `/proc`, `stat -c`, `find -printf`, `date -I` and GNU sed, so they do not run on
+macOS or BSD as is.
+
 ## Install, check, uninstall
 
     ./install.sh -n             # dry run: print what would change, change nothing
@@ -83,12 +87,12 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-fetch`     | save a web page or PDF as markdown in `./sources`: url/date header, indexed     |
 | `agt-ws`        | `init` a research workspace (folders, CLAUDE.md rules) or show its `status`     |
 
-- Bash scripts needing only bash, procps, coreutils (git, curl for some); they work from any
-  shell or agent. `agt-fetch` also needs pandoc and python3 (pdftotext for PDF text).
+- Bash scripts needing only the tools under Requirements (git, curl for some); they work from
+  any shell or agent. `agt-fetch` also needs pandoc and python3 (pdftotext for PDF text).
 - Exit codes: 0 ok, 1 condition false or failed, 2 usage, 124 timeout (`agt-run` keeps the
-  command's code). A usage error prints the synopsis and `Try 'agt-X --help'` on stderr.
-  `agt-pwait`, `agt-until`, `agt-run` time out after 540 s by default, under the Bash tool's
-  600 s cap.
+  command's code; 137 if the command ignored TERM and was killed 10 s later). A usage error
+  prints the synopsis and `Try 'agt-X --help'` on stderr. `agt-pwait`, `agt-until`, `agt-run`
+  time out after 540 s by default, under the Bash tool's 600 s cap.
 - `while pgrep -f X` never ends because it matches its own command line; `agt-ps` and `agt-pwait`
   ignore their own ancestors and descendants. For a process the agent started, `run_in_background`
   is still best.
@@ -105,7 +109,8 @@ Research workspaces: `agt-ws init DIR` makes `sources/`, `notes/`, `work/` and a
 telling the agent to save every source it relies on with `agt-fetch` (the page itself, not a
 WebFetch summary) and to record claims in `notes/findings.md`. `agt-ws status` shows sizes and
 the saved sources nothing mentions. The `hooks/agt-log-web` PostToolUse hook appends each
-WebFetch/WebSearch call to `sources/fetch-log.jsonl` when that directory exists.
+WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project with
+`sources/index.tsv`, which `agt-ws init` and `agt-fetch` create); elsewhere it does nothing.
 
 ## Tests
 

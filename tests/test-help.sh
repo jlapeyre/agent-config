@@ -49,6 +49,15 @@ check "missing option argument -> 2" 2 2 agt-pwait -t
 expect "names the option" "option -t needs an argument"
 check "non-numeric timeout -> 2" 2 2 agt-until -t soon file /
 expect "says what is wrong" "-t needs a whole number, not 'soon'"
+# regression: 08 passed the check, then bash arithmetic failed on it as bad octal (exit 1)
+check "leading zero refused (agt-until -t 08)" 2 2 agt-until -t 08 file /
+expect "says why" "-t needs a whole number without leading zeros, not '08'"
+check "leading zero refused (agt-run -n 08)" 2 2 agt-run -n 08 -- true
+check "leading zero refused (agt-pwait -t 09)" 2 2 agt-pwait -t 09 -x zz_absent_name
+check "leading zero refused (agt-kill -g 08)" 2 2 agt-kill -g 08 -f zz_absent_kill
+check "zero is still a whole number" 0 2 agt-until -t 0 file /
+check "-w 0 refused (needs at least 1)" 2 2 agt-run -w 0 -- true
+expect "says at least 1" "-w needs a whole number of at least 1, not '0'"
 check "agt-run --help after -- is the command's" 0 2 agt-run -- bash -c 'echo "got $1"' _ --help
 expect "argument passed through" "got --help"
 t_done
