@@ -42,5 +42,5 @@ Instruct every worker subagent to obey the following stop conditions so no singl
 ## Private Project Workspace (`private/`)
 
 - **Local-Only Scratch & Docs:** If a `private/` directory exists at the repository (or main checkout) root, treat it as the default location for local plans, architecture notes, analysis reports, and archives. Never `git add` or force-commit files inside `private/` or root `HANDOFF.md` to the public repository.
-- **Startup Check:** When starting work in a repository that contains `private/README.md` or `private/CLAUDE.md`, read both before exploring the codebase: the README is the index (layout, active plans), and `private/CLAUDE.md` holds the project's rules for agents.
+- **Startup Check:** When starting work in a repository that contains `private/README.md` or `private/AGENTS.md` (or `private/CLAUDE.md`), read whichever exist before exploring the codebase: the README is the index (layout, active plans), and `private/AGENTS.md` (or `private/CLAUDE.md`) holds the project's rules for agents.
 - **Worktrees:** If working inside a `git worktree` where `private/` is absent, check the main repository checkout's `private/` directory (or symlink it) rather than duplicating notes.
