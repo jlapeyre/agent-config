@@ -19,8 +19,10 @@ sleep 0.3
 check "pwait -f waits for a real job (~3s)" 0 6 agt-pwait -t 10 -i 1 -f zz_real_job
 sleep 20 & p=$!; pids+=("$p")
 check "pwait -p times out with 124" 124 4 agt-pwait -t 2 -i 1 -p $p
+# The comm name comes from the file name; argv[0] stays "sleep", because a multi-call coreutils
+# (uutils, Ubuntu 26.04) picks the program by argv[0] and would refuse "zz_xname".
 tmpd=$(mktemp -d); cp "$(command -v sleep)" "$tmpd/zz_xname"
-"$tmpd/zz_xname" 20 & pids+=($!)
+(exec -a sleep "$tmpd/zz_xname" 20) & pids+=($!)
 sleep 0.3
 check "pwait -x exact comm name times out" 124 4 agt-pwait -t 2 -i 1 -x zz_xname
 check "ps -x exact comm name" 0 1 agt-ps -x zz_xname
