@@ -51,6 +51,22 @@ expect "unused count" "sources not mentioned in notes/ or the report: 1 of 3"
 expect "unused listed" "  gamma"
 case $T_OUT in *"  alpha"* | *"  beta"*) T_FAIL=$((T_FAIL + 1)); echo "FAIL used source listed as unused";;
   *) T_PASS=$((T_PASS + 1)); echo "ok   used sources not listed";; esac
+# regression: plain substring match counted foo as used when notes cited foo-2, page when they
+# said "pages", and a URL when a longer one started with it
+agt-ws init "$d/bw" >/dev/null
+src() { printf -- '---\nurl: "%s"\n---\ntext\n' "$2" >"$d/bw/sources/$1.md"; }
+src foo https://example.org/foo; src foo-2 https://example.org/foo2; src page https://example.com/
+src delta https://example.org/delta; src eps https://example.org/eps/; src zeta https://example.org/z
+printf 'see foo-2 for the numbers\ntwo pages say so\nsee sources/zeta.md\n' >>"$d/bw/notes/findings.md"
+echo "Compare https://example.org/delta-2 and (https://example.org/eps)." >"$d/bw/report.md"
+check "status: whole-word matches" 0 3 agt-ws status "$d/bw"
+expect "unused count" "sources not mentioned in notes/ or the report: 3 of 6"
+for b in foo page delta; do expect "$b unused" "$(printf '\n  %s\n' "$b")"; done
+case $T_OUT in *$'\n  foo-2'* | *$'\n  eps'* | *$'\n  zeta'*) T_FAIL=$((T_FAIL + 1)); echo "FAIL cited source listed as unused";;
+  *) T_PASS=$((T_PASS + 1)); echo "ok   foo-2, eps (URL with / and .), zeta (sources/zeta.md) used";; esac
+agt-ws init "$d/empty" >/dev/null
+check "status: no sources" 0 3 agt-ws status "$d/empty"
+expect "0 of 0" "sources not mentioned in notes/ or the report: 0 of 0"
 check "status warns over AGT_WS_WARN_MB" 0 3 env AGT_WS_WARN_MB=-1 agt-ws status "$d/ws"
 expect "size warning" "WARNING: workspace is over -1 MB"
 check "status: not a workspace -> 1" 1 2 agt-ws status "$d/own/work"
