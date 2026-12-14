@@ -27,7 +27,7 @@ Code-specific parts are under `claude/`.
     claude/CLAUDE.md       imports ~/.agents/AGENTS.md (line 1), then Claude Code-only instructions
     claude/agents/         Claude Code subagents (deep-worker.md)
     claude/rules/          path-scoped rules (julia.md: *.jl, Project.toml, Manifest.toml)
-    hooks/agt-guard-bash   Claude Code PreToolUse hook for Bash (see below)
+    hooks/                 Claude Code hooks: agt-guard-bash, agt-log-web (see below)
     bin/agt*, lib/         agt shell helpers and their shared bash code
     tests/                 shellcheck and tests
     links.txt              install manifest
@@ -44,6 +44,7 @@ lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
 | `claude/agents`        | `~/.claude/agents` (whole dir)   |
 | `claude/rules`         | `~/.claude/rules` (whole dir)    |
 | `hooks/agt-guard-bash` | `~/.claude/hooks/agt-guard-bash` |
+| `hooks/agt-log-web`    | `~/.claude/hooks/agt-log-web`    |
 | `bin/*`                | `~/.local/bin/<name>`            |
 | `shared/skills/*`      | `~/.claude/skills/<name>`        |
 
@@ -55,16 +56,21 @@ lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
   caches, etc. `~/.claude/skills` is not linked whole (it also holds skills synced from claude.ai).
 - `~/.codex`, `~/.gemini`: not yet.
 
-Register the guard hook by hand in `~/.claude/settings.json`, using the stable link (not the
+Register the hooks by hand in `~/.claude/settings.json`, using the stable links (not the
 checkout path), so moving the checkout needs only `./install.sh`. A missing hook path silently turns
-the guard off. `install.sh` prints a reminder when it creates the hook link.
+the hook off. `install.sh` prints a reminder when it creates a hook link. `agt-log-web` is
+optional (it only matters for `agt-ws` research workspaces).
 
-    "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
-      {"type": "command", "command": "$HOME/.claude/hooks/agt-guard-bash"}]}]}
+    "hooks": {
+      "PreToolUse": [{"matcher": "Bash", "hooks": [
+        {"type": "command", "command": "$HOME/.claude/hooks/agt-guard-bash"}]}],
+      "PostToolUse": [{"matcher": "WebFetch|WebSearch", "hooks": [
+        {"type": "command", "command": "$HOME/.claude/hooks/agt-log-web"}]}]}
 
 ## `agt`: shell helpers for coding agents
 
-Run `agt` for the list and `agt-X -h` for usage; `agt X ...` is the same as `agt-X ...`.
+Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is the same as
+`agt-X ...`.
 
 | Command         | Purpose                                                                         |
 |-----------------|---------------------------------------------------------------------------------|
@@ -74,12 +80,15 @@ Run `agt` for the list and `agt-X -h` for usage; `agt X ...` is the same as `agt
 | `agt-run`       | run with timeout, capped/truncated, secret-redacted output; exit code kept      |
 | `agt-kill`      | TERM a process tree, then KILL; never kills its own ancestors                   |
 | `agt-git-state` | repo root, main checkout, branch, upstream, dirty counts, worktrees, `private/` |
+| `agt-fetch`     | save a web page or PDF as markdown in `./sources`: url/date header, indexed     |
+| `agt-ws`        | `init` a research workspace (folders, CLAUDE.md rules) or show its `status`     |
 
 - Bash scripts needing only bash, procps, coreutils (git, curl for some); they work from any
-  shell or agent.
+  shell or agent. `agt-fetch` also needs pandoc and python3 (pdftotext for PDF text).
 - Exit codes: 0 ok, 1 condition false or failed, 2 usage, 124 timeout (`agt-run` keeps the
-  command's code). `agt-pwait`, `agt-until`, `agt-run` time out after 540 s by default, under the
-  Bash tool's 600 s cap.
+  command's code). A usage error prints the synopsis and `Try 'agt-X --help'` on stderr.
+  `agt-pwait`, `agt-until`, `agt-run` time out after 540 s by default, under the Bash tool's
+  600 s cap.
 - `while pgrep -f X` never ends because it matches its own command line; `agt-ps` and `agt-pwait`
   ignore their own ancestors and descendants. For a process the agent started, `run_in_background`
   is still best.
@@ -92,7 +101,13 @@ Run `agt` for the list and `agt-X -h` for usage; `agt X ...` is the same as `agt
 It fails open (bad JSON, no `jq`, internal error). Bypass: `AGT_GUARD=off` in the environment, or
 `# agt-guard: allow` in the command.
 
+Research workspaces: `agt-ws init DIR` makes `sources/`, `notes/`, `work/` and a `CLAUDE.md`
+telling the agent to save every source it relies on with `agt-fetch` (the page itself, not a
+WebFetch summary) and to record claims in `notes/findings.md`. `agt-ws status` shows sizes and
+the saved sources nothing mentions. The `hooks/agt-log-web` PostToolUse hook appends each
+WebFetch/WebSearch call to `sources/fetch-log.jsonl` when that directory exists.
+
 ## Tests
 
 `tests/run-tests.sh` runs shellcheck and all `tests/test-*.sh` (`test-install.sh` uses a
-temporary `$HOME`).
+temporary `$HOME`; `test-fetch.sh` uses a local HTTP server and is skipped without pandoc).

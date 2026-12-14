@@ -21,6 +21,27 @@
 - shared/AGENTS.md: the `private/` rules file is `private/AGENTS.md` (`private/CLAUDE.md` also
   accepted); read whichever exist.
 - README rewritten, shorter and most important first: install, layout, what is not managed, agt.
+- New `agt-fetch`: save a web page, PDF or Word file as markdown in `./sources` with a url/date/
+  sha256 header, indexed in `sources/index.tsv`; a URL or content already saved is not saved
+  again; warns on short or login/bot-check pages. Needs pandoc and python3.
+- New `agt-ws`: `init` a research workspace (`sources/`, `notes/`, `work/`, `CLAUDE.md` rules) or
+  show its `status` (sizes, disk, newest files, sources no note mentions).
+- New hook `hooks/agt-log-web` (from `agt-hook-log`): PostToolUse, logs WebFetch/WebSearch calls
+  to `sources/fetch-log.jsonl` when that directory exists. `links.txt` links it to
+  `~/.claude/hooks/agt-log-web`; register it by hand (README). `install.sh`'s reminder names both
+  hooks.
+- Every tool, `agt` and the hooks take `-h` and `--help`, with help that says what the tool
+  does, options, examples and exit status. `agt -h` now prints help (tools and hooks); plain
+  `agt` still lists the tools.
+- Usage errors print the problem, the synopsis and `Try 'agt-X --help'` on stderr (exit 2), not
+  the whole help. Now also usage errors: non-numeric `-t`, `-i`, `-g`, `-n`, `-w`, `-p`; extra
+  arguments (`agt-ps -p 1 2`, `agt-git-state x`); PIDs together with `agt-kill -f`. Hooks exit 1
+  on a bad argument, since 2 means "block" to Claude Code. Shared code in `lib/agt-cli.sh`.
+- `agt-git-state`: the `private:` line names whichever of `README.md`, `AGENTS.md`, `CLAUDE.md`
+  exist in `private/` (`AGENTS.md` was not reported).
+- Tests: `test-help.sh` (every bin/ script and hook answers `-h`/`--help`, rejects an unknown
+  option), `test-fetch.sh` (local HTTP server; skipped without pandoc), `test-ws.sh` (`agt-ws`,
+  `agt-log-web`).
 
 ## 0.2.1
 - Repo renamed `agt` -> `agent-config` (the tool is still `agt`); README updated.

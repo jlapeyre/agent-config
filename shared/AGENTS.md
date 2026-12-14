@@ -14,7 +14,8 @@
 ## Shell helpers (`agt`)
 
 - Run `agt` for a list of user-level helpers (`agt-X -h` for usage). Prefer them to hand-rolled loops:
-  waiting on processes/ports/files/logs, killing process trees, timeout + capped + secret-redacted output, git state.
+  waiting on processes/ports/files/logs, killing process trees, timeout + capped + secret-redacted output, git state,
+  saving a web page as markdown with its url and date (`agt-fetch`), research workspaces (`agt-ws`).
 - Never wait with `while pgrep -f X`/`ps | grep X`: it matches its own shell and never ends. Process you started:
   native background execution. Otherwise `agt-pwait`. Orchestrators: pass this line on to subagents that wait on processes.
 
