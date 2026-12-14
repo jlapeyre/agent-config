@@ -2,7 +2,7 @@
 # Tests for agt-pwait and agt-ps, including the pgrep -f self-match regression.
 . "$(dirname -- "$0")/lib.sh"
 pids=()
-cleanup() { kill "${pids[@]}" 2>/dev/null; }
+cleanup() { kill "${pids[@]}" 2>/dev/null; [ -z "${tmpd:-}" ] || rm -rf "$tmpd"; }
 trap cleanup EXIT
 
 # Bug reproduction: naive loop never ends (pattern is in its own parent's cmdline).
