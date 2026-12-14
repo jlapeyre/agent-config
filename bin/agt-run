@@ -60,8 +60,15 @@ redact() {
       out = out substr(line, 1, RSTART - 1) tok; line = substr(line, RSTART + RLENGTH)
     }
     line = out line
-    for (i = 1; i <= n; i++) while ((p = index(line, vals[i])) > 0)
-      line = substr(line, 1, p - 1) "***REDACTED***" substr(line, p + length(vals[i]))
+    # Mask each secret value, scanning left to right past what was already masked, so a value
+    # that occurs inside the mask itself (e.g. REDACTED) cannot loop forever.
+    for (i = 1; i <= n; i++) {
+      out = ""
+      while ((p = index(line, vals[i])) > 0) {
+        out = out substr(line, 1, p - 1) "***REDACTED***"; line = substr(line, p + length(vals[i]))
+      }
+      line = out line
+    }
     print line
   }'
 }

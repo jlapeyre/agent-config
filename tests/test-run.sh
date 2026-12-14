@@ -25,5 +25,8 @@ case $T_OUT in *supersecretvalue123*) echo "FAIL env leak"; T_FAIL=$((T_FAIL+1))
 check "log file mode 0600 and redacted" 0 2 agt-run -- bash -c 'echo "API_KEY=zzz999"'
 logf=$(printf '%s' "$T_OUT" | sed -n 's/.*log=\([^]]*\)].*/\1/p')
 if [ -n "$logf" ] && [ "$(stat -c %a "$logf")" = 600 ] && ! grep -q zzz999 "$logf"; then T_PASS=$((T_PASS+1)); echo "ok   log 0600 redacted"; else T_FAIL=$((T_FAIL+1)); echo "FAIL log perms/redaction ($logf)"; fi
+# regression: a secret value found inside the mask '***REDACTED***' made the masking loop endless
+check "secret value inside the mask does not hang" 0 3 env ZZ_TOKEN=REDACTED timeout 5 agt-run -- echo 'a REDACTED b'
+expect "value masked once" "a ***REDACTED*** b"
 check "no command -> 2" 2 1 agt-run
 t_done
