@@ -218,8 +218,28 @@ check "-m 0 -> 2" 2 1 agt-fetch -m 0 "$U/page.html"
 expect "says at least 1" "-m needs a whole number of at least 1"
 check "-t 0 -> 2" 2 1 agt-fetch -t 0 "$U/page.html"
 expect "says at least 1" "-t needs a whole number of at least 1"
+check "-m 08 -> 2 (no leading zeros)" 2 1 agt-fetch -m 08 "$U/page.html"
 check "not http -> 2" 2 1 agt-fetch ftp://example.org/x
 check "no URL -> 2" 2 1 agt-fetch
 check "two URLs -> 2" 2 1 agt-fetch "$U/a" "$U/b"
 check "-n with / -> 2" 2 1 agt-fetch -n a/b "$U/page.html"
+
+# integration: agt-ws init makes an empty index, agt-fetch gives it its header, and then the
+# agt-log-web hook takes the directory for a workspace and logs web tool calls there
+w=$d/iws
+check "ws: agt-ws init" 0 2 agt-ws init "$w"
+check "ws: empty sources/index.tsv" 0 1 test -f "$w/sources/index.tsv" -a ! -s "$w/sources/index.tsv"
+# shellcheck disable=SC2016  # $1 etc. in single quotes are for bash -c
+check "ws: agt-fetch in the workspace" 0 10 bash -c 'cd "$1" && agt-fetch "$2"' _ "$w" "$U/page.html"
+check "ws: index gets its header" 0 1 test "$(head -n 1 "$w/sources/index.tsv")" = "$(header_line)"
+check "ws: index has header + 1 row" 0 1 test "$(wc -l <"$w/sources/index.tsv")" = 2
+ev='{"session_id":"s9","cwd":"%s","tool_name":"WebFetch","tool_input":{"url":"%s"},"tool_response":"summary"}'
+# shellcheck disable=SC2016
+check "ws: agt-log-web, workspace from the event cwd" 0 2 bash -c \
+  'printf "$1" "$2" "$3" | env -u CLAUDE_PROJECT_DIR "$4"' _ "$ev" "$w" "$U/page.html" "$T_ROOT/hooks/agt-log-web"
+check "ws: sources/fetch-log.jsonl has the call" 0 1 python3 -I -c '
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 1 and rows[0]["tool"] == "WebFetch" and rows[0]["input"]["url"] == sys.argv[2]
+' "$w/sources/fetch-log.jsonl" "$U/page.html"
 t_done
