@@ -7,6 +7,8 @@ check "exit code kept (3)" 3 2 agt-run -- bash -c 'echo hi; exit 3'
 expect "output shown" "hi"
 expect "footer has rc" "rc=3"
 check "timeout -> 124" 124 4 agt-run -t 1 -- sleep 10
+# regression: a command that ignores TERM used to run on past -t; now KILL follows 10 s later
+check "TERM ignored -> KILL after 10 s (137)" 137 14 agt-run -t 1 -- bash -c 'trap "" TERM; sleep 60'
 check "caps lines" 0 2 agt-run -n 10 -- seq 1 1000
 expect "omitted marker" "990 lines omitted"
 expect "tail kept" "1000"

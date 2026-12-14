@@ -86,9 +86,9 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 - Bash scripts needing only bash, procps, coreutils (git, curl for some); they work from any
   shell or agent. `agt-fetch` also needs pandoc and python3 (pdftotext for PDF text).
 - Exit codes: 0 ok, 1 condition false or failed, 2 usage, 124 timeout (`agt-run` keeps the
-  command's code). A usage error prints the synopsis and `Try 'agt-X --help'` on stderr.
-  `agt-pwait`, `agt-until`, `agt-run` time out after 540 s by default, under the Bash tool's
-  600 s cap.
+  command's code; 137 if the command ignored TERM and was killed 10 s later). A usage error
+  prints the synopsis and `Try 'agt-X --help'` on stderr. `agt-pwait`, `agt-until`, `agt-run`
+  time out after 540 s by default, under the Bash tool's 600 s cap.
 - `while pgrep -f X` never ends because it matches its own command line; `agt-ps` and `agt-pwait`
   ignore their own ancestors and descendants. For a process the agent started, `run_in_background`
   is still best.

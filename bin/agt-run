@@ -17,7 +17,8 @@ AUTH, COOKIE or CREDENTIAL (any case), and so is the value (6+ characters) of an
 environment variable wherever it appears.
 
 Options:
-  -t SECS     kill COMMAND after SECS seconds (default 540; 5m, 1h also work, as in timeout(1))
+  -t SECS     stop COMMAND after SECS seconds: send TERM, then KILL 10 s later if it is
+              still running (default 540; 5m, 1h also work, as in timeout(1))
   -n LINES    show at most LINES lines (default 80)
   -w COLS     cut lines to COLS characters (default 200)
   -h, --help  show this help
@@ -26,7 +27,8 @@ Examples:
   agt-run -- make test
   agt-run -t 120 -n 40 -- julia --project -e 'using Pkg; Pkg.test()'
 
-Exit status: COMMAND's exit status; 124 if it timed out; 2 usage error.
+Exit status: COMMAND's exit status; 124 if it timed out (137 if it ignored TERM and had to
+be killed); 2 usage error.
 U
 }
 timeout=540 lines=80 cols=200
@@ -75,7 +77,7 @@ redact() {
 
 umask 077
 log=$(mktemp "${TMPDIR:-/tmp}/agt-run.XXXXXX") || exit 2
-timeout "$timeout" "$@" 2>&1 | redact >"$log"
+timeout -k 10 "$timeout" "$@" 2>&1 | redact >"$log"
 rc=${PIPESTATUS[0]}
 total=$(wc -l <"$log")
 if [ "$total" -le "$lines" ]; then
