@@ -1,16 +1,41 @@
 #!/usr/bin/env bash
 # agt: is a process running? prints "PID cmdline"; exit 0 found, 1 none (self-match safe)
 set -u
+lib=$(dirname -- "$(readlink -f -- "$0")")/../lib
+# shellcheck source=../lib/agt-cli.sh
+. "$lib/agt-cli.sh"
 # shellcheck source=../lib/agt-proc.sh
-. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-proc.sh"
-usage() { echo "usage: agt-ps -p PID | -x NAME | -f REGEX   (exit 0 if running, 1 if not, 2 usage)"; }
+. "$lib/agt-proc.sh"
+usage() { cat <<'U'
+usage: agt-ps -p PID | -x NAME | -f REGEX
+
+Check whether a process is running, and print each match as "PID command-line". Unlike
+pgrep -f, it never matches itself, its calling shell or its own children, and it skips
+zombies, so its answer is not fooled by the command that asks.
+
+Options:
+  -p PID      the process with this ID
+  -x NAME     processes whose name is exactly NAME (as pgrep -x)
+  -f REGEX    processes whose full command line matches REGEX (as pgrep -f)
+  -h, --help  show this help
+
+Examples:
+  agt-ps -x postgres
+  agt-ps -f 'python.*server\.py'
+
+Exit status: 0 some process matched, 1 none matched, 2 usage error.
+U
+}
 mode='' target=''
-while getopts 'p:x:f:h' o; do case $o in
+while getopts ':p:x:f:h-:' o; do case $o in
   p | x | f) mode=$o target=$OPTARG ;;
   h) usage; exit 0 ;;
-  *) usage >&2; exit 2 ;;
+  *) agt_other_opt "$o" ;;
 esac; done
-[ -n "$mode" ] || { usage >&2; exit 2; }
+shift $((OPTIND - 1))
+[ -n "$mode" ] || agt_misuse "give one of -p, -x or -f"
+[ $# -eq 0 ] || agt_misuse "unexpected argument '$1'"
+[ "$mode" != p ] || agt_need_int -p "$target"
 found=1
 for p in $(agt_alive "$mode" "$target"); do
   printf '%s %s\n' "$p" "$(agt_cmdline "$p")"

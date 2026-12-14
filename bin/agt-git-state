@@ -1,8 +1,33 @@
 #!/usr/bin/env bash
 # agt: one-screen git state: root, main checkout, branch, upstream, dirty counts, worktrees
 set -u
-usage() { echo "usage: agt-git-state [-h]   (run inside a git repo; exit 0 ok, 1 not a repo)"; }
-case ${1:-} in -h) usage; exit 0 ;; '') ;; *) usage >&2; exit 2 ;; esac
+# shellcheck source=../lib/agt-cli.sh
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-cli.sh"
+usage() { cat <<'U'
+usage: agt-git-state
+
+Print a one-screen summary of the git repository that contains the current directory:
+its root; the main checkout, and whether this is a linked worktree; the branch; the
+upstream, with ahead/behind counts; counts of staged, modified, untracked and conflicted
+files; any merge, rebase, cherry-pick or revert in progress; the last commit; all
+worktrees; and the main checkout's private/ directory, if any, naming the instruction
+files in it to read first.
+
+Options:
+  -h, --help  show this help
+
+Example:
+  cd some/repo/subdir && agt-git-state
+
+Exit status: 0 ok, 1 not inside a git repository, 2 usage error.
+U
+}
+while getopts ':h-:' o; do case $o in
+  h) usage; exit 0 ;;
+  *) agt_other_opt "$o" ;;
+esac; done
+shift $((OPTIND - 1))
+[ $# -eq 0 ] || agt_misuse "unexpected argument '$1'"
 root=$(git rev-parse --show-toplevel 2>/dev/null) || { echo "agt-git-state: not a git repository" >&2; exit 1; }
 gitdir=$(git rev-parse --absolute-git-dir)
 common=$(git rev-parse --path-format=absolute --git-common-dir)

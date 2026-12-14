@@ -1,25 +1,49 @@
 #!/usr/bin/env bash
 # agt: wait until a process (PID, exact name, or cmdline regex) is gone; self-match safe
 set -u
+lib=$(dirname -- "$(readlink -f -- "$0")")/../lib
+# shellcheck source=../lib/agt-cli.sh
+. "$lib/agt-cli.sh"
 # shellcheck source=../lib/agt-proc.sh
-. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-proc.sh"
+. "$lib/agt-proc.sh"
 usage() { cat <<'U'
 usage: agt-pwait [-t SECS] [-i SECS] -p PID | -x NAME | -f REGEX
-  Wait until no matching process remains. Ignores itself, its ancestors (the calling
-  shell) and descendants; zombies count as gone. Works for non-child PIDs.
-  -t timeout (default 540, under the Bash tool's 600 s cap)   -i poll interval (default 2)
-  exit: 0 gone, 124 timeout, 2 usage
+
+Wait until no matching process is left. Use it instead of a `while pgrep -f X` loop, which
+matches its own shell's command line and so never ends: agt-pwait ignores itself, its
+ancestors (the calling shell) and its descendants. Zombies count as gone. Works for any
+process, not only children of the caller.
+
+Options:
+  -p PID      wait for the process with this ID
+  -x NAME     wait for all processes whose name is exactly NAME (as pgrep -x)
+  -f REGEX    wait for all processes whose command line matches REGEX (as pgrep -f)
+  -t SECS     give up after SECS seconds (default 540, under the Bash tool's 600 s cap)
+  -i SECS     poll interval (default 2; fractions allowed)
+  -h, --help  show this help
+
+Examples:
+  agt-pwait -p 12345
+  agt-pwait -t 300 -f 'julia.*runtests'
+
+Exit status: 0 no match left, 124 timed out (the survivors are named on stderr),
+2 usage error.
 U
 }
 timeout=540 interval=2 mode='' target=''
-while getopts 't:i:p:x:f:h' o; do case $o in
+while getopts ':t:i:p:x:f:h-:' o; do case $o in
   t) timeout=$OPTARG ;;
   i) interval=$OPTARG ;;
   p | x | f) mode=$o target=$OPTARG ;;
   h) usage; exit 0 ;;
-  *) usage >&2; exit 2 ;;
+  *) agt_other_opt "$o" ;;
 esac; done
-[ -n "$mode" ] || { usage >&2; exit 2; }
+shift $((OPTIND - 1))
+[ -n "$mode" ] || agt_misuse "give one of -p, -x or -f"
+[ $# -eq 0 ] || agt_misuse "unexpected argument '$1'"
+[ "$mode" != p ] || agt_need_int -p "$target"
+agt_need_int -t "$timeout"
+agt_need_num -i "$interval"
 deadline=$((SECONDS + timeout))
 while pids=$(agt_alive "$mode" "$target") && [ -n "$pids" ]; do
   if [ "$SECONDS" -ge "$deadline" ]; then

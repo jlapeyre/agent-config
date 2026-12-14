@@ -3,16 +3,53 @@
 set -u
 self=$(readlink -f -- "$0")
 root=$(dirname -- "$(dirname -- "$self")")
+# shellcheck source=../lib/agt-cli.sh
+. "$root/lib/agt-cli.sh"
+
+list() { # one line per bin/agt-* tool: name and the "# agt: " line from its header
+  local f
+  for f in "$root"/bin/agt-*; do
+    printf '  %-14s %s\n' "$(basename -- "$f")" "$(sed -n 's/^# agt: //p;T;q' "$f")"
+  done
+}
+
+usage() {
+  cat <<'U'
+usage: agt                   list the tools
+       agt TOOL [ARGS...]    run agt-TOOL with ARGS (agt ps -x sshd is agt-ps -x sshd)
+       agt -V | --version    print the version
+
+Shell helpers for coding agents: wait for processes, ports, files or log lines without
+self-matching loops; run commands with a timeout and capped, secret-redacted output; kill
+process trees safely; summarize git state; save web pages as markdown for research.
+Each tool prints its own help with -h or --help.
+
+Tools:
+U
+  list
+  cat <<U
+
+Claude Code hooks (register in ~/.claude/settings.json; see their --help):
+  $(cd "$root/hooks" && echo agt-*)
+
+Examples:
+  agt                        # the list above
+  agt pwait -f 'make test'   # same as: agt-pwait -f 'make test'
+
+Exit status: that of the tool run; 0 for the list, help or version; 2 for an unknown tool
+or option.
+U
+}
+
 case ${1:-} in
-  -V | --version) echo "agt $(cat "$root/VERSION")"; exit 0 ;;
-  '' | -h | --help)
+  '')
     echo "agt $(cat "$root/VERSION"): helpers for coding agents (agt-X -h for usage)"
-    for f in "$root"/bin/agt-*; do
-      d=$(sed -n 's/^# agt: //p;T;q' "$f")
-      printf '  %-14s %s\n' "$(basename "$f")" "$d"
-    done
+    list
     echo "Never wait with 'while pgrep -f'/'ps | grep' loops; use agt-pwait."
     exit 0 ;;
+  -h | --help) usage; exit 0 ;;
+  -V | --version) echo "agt $(cat "$root/VERSION")"; exit 0 ;;
+  -*) agt_misuse "unknown option $1" ;;
 esac
 cmd=$1; shift
 if [ -x "$root/bin/agt-$cmd" ]; then exec "$root/bin/agt-$cmd" "$@"; fi

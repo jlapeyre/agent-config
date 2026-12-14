@@ -5,25 +5,41 @@ shopt -s nullglob
 usage() {
   cat <<'EOF'
 usage: install.sh [-n|--dry-run] [--check | --uninstall] [-h|--help]
-Make the symlinks listed in links.txt (next to this script). Idempotent.
+
+Make the symlinks listed in links.txt (next to this script), so the files in this checkout
+become the live configuration. Idempotent: run it again after adding files or moving the
+checkout.
+
+Options:
   -n, --dry-run   print the actions; change nothing
   --check         report only; exit 1 if any link is missing, wrong or broken
   --uninstall     remove the links that point into this repo; never touches real files
-Actions: ok, link (created), relink (was a symlink elsewhere or dangling), backup (a real
-file or directory is moved to ${XDG_STATE_HOME:-~/.local/state}/agent-config/backup/<time>/
-<path under ~>, then linked), prune (dangling link into this repo in a glob destination
-directory), skip (glob with no match), unlink and keep (--uninstall).
-Exit: 0 ok, 1 --check found problems or an entry failed, 2 usage.
+  -h, --help      show this help
+
+One line per link: ok, link (created), relink (was a symlink elsewhere, or dangling),
+backup (a real file or directory is moved to ${XDG_STATE_HOME:-~/.local/state}/
+agent-config/backup/<time>/<path under ~>, then linked), prune (dangling link into this
+repo in a glob destination directory), skip (glob with no match); unlink and keep with
+--uninstall.
+
+Exit status: 0 ok, 1 --check found problems or an entry failed, 2 usage error.
 EOF
+}
+misuse() { # MESSAGE: print it, the synopsis and a --help hint to stderr; exit 2
+  echo "install.sh: $1" >&2
+  usage | sed '/^$/,$d' >&2
+  echo "Try 'install.sh --help' for more information." >&2
+  exit 2
 }
 mode=install dry=0
 while [ $# -gt 0 ]; do
   case $1 in
     -n | --dry-run) dry=1 ;;
-    --check) [ "$mode" = install ] || { usage >&2; exit 2; }; mode=check ;;
-    --uninstall) [ "$mode" = install ] || { usage >&2; exit 2; }; mode=uninstall ;;
+    --check) [ "$mode" = install ] || misuse "--check and --uninstall exclude each other"; mode=check ;;
+    --uninstall) [ "$mode" = install ] || misuse "--check and --uninstall exclude each other"; mode=uninstall ;;
     -h | --help) usage; exit 0 ;;
-    *) usage >&2; exit 2 ;;
+    -*) misuse "unknown option $1" ;;
+    *) misuse "unexpected argument '$1'" ;;
   esac
   shift
 done

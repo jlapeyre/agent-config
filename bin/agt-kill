@@ -1,26 +1,49 @@
 #!/usr/bin/env bash
 # agt: TERM a process tree, wait a grace period, then KILL; never touches its own ancestors
 set -u
+lib=$(dirname -- "$(readlink -f -- "$0")")/../lib
+# shellcheck source=../lib/agt-cli.sh
+. "$lib/agt-cli.sh"
 # shellcheck source=../lib/agt-proc.sh
-. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-proc.sh"
+. "$lib/agt-proc.sh"
 usage() { cat <<'U'
 usage: agt-kill [-g SECS] PID...
        agt-kill [-g SECS] -f REGEX [--yes]
-  Sends TERM to each PID and all its descendants, waits up to SECS (default 5), then KILLs
-  survivors, and reports what died. Refuses ancestors of itself (so it cannot kill the
-  calling agent/shell). -f lists matches and does nothing unless --yes is given.
-  exit: 0 all targets dead, 1 some survived or were refused, 2 usage
+
+Stop each target process and all its descendants: send TERM, wait up to SECS seconds for
+them to exit, then send KILL to any still running. Prints one line per process:
+"terminated" (exited after TERM), "killed" (needed KILL) or "survived". Refuses to touch
+its own ancestors, so it cannot kill the agent or shell that called it.
+
+Options:
+  -g SECS     grace period between TERM and KILL (default 5)
+  -f REGEX    target the processes whose command line matches REGEX (as pgrep -f, but
+              never agt-kill itself). Without --yes, only lists the matches.
+  --yes       with -f: kill the matches
+  -h, --help  show this help
+
+Examples:
+  agt-kill 12345
+  agt-kill -f 'node .*vite'          # list what would be killed
+  agt-kill -f 'node .*vite' --yes
+
+Exit status: 0 all targets gone; 1 some survived or were refused, or -f matched nothing;
+2 usage error, or -f without --yes (after listing the matches).
 U
 }
 grace=5 regex='' yes=0 args=()
 while [ $# -gt 0 ]; do case $1 in
-  -g) grace=${2:-}; shift 2 || { usage >&2; exit 2; } ;;
-  -f) regex=${2:-}; shift 2 || { usage >&2; exit 2; } ;;
+  -g | -f) [ $# -ge 2 ] || agt_misuse "option $1 needs an argument"
+    if [ "$1" = -g ]; then grace=$2; else regex=$2; fi
+    shift 2 ;;
   --yes) yes=1; shift ;;
-  -h) usage; exit 0 ;;
-  -*) usage >&2; exit 2 ;;
+  -h | --help) usage; exit 0 ;;
+  --) shift; args+=("$@"); break ;;
+  -*) agt_misuse "unknown option $1" ;;
   *) args+=("$1"); shift ;;
 esac; done
+agt_need_int -g "$grace"
+[ -z "$regex" ] || [ ${#args[@]} -eq 0 ] || agt_misuse "give PIDs or -f REGEX, not both"
 agt_init_ancestors
 roots=("${args[@]+"${args[@]}"}")
 if [ -n "$regex" ]; then
@@ -33,7 +56,7 @@ if [ -n "$regex" ]; then
     exit 2
   fi
 fi
-[ ${#roots[@]} -gt 0 ] || { usage >&2; exit 2; }
+[ ${#roots[@]} -gt 0 ] || agt_misuse "missing PID or -f REGEX"
 
 descendants() { # PID -> PID and all descendants, one per line
   ps -eo pid=,ppid= | awk -v r="$1" '{par[$1]=$2; ch[$2]=ch[$2]" "$1}

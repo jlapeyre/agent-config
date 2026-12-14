@@ -1,10 +1,31 @@
 #!/usr/bin/env bash
 # agt: Claude Code PreToolUse hook for Bash; denies self-matching process-wait loops
-# Reads hook JSON on stdin. Denies (JSON, exit 0) only a clear `while|until ... pgrep -f PAT` or
-# `while|until ... ps | grep PAT` loop. Anything else, and any internal error, allows (fail open).
-# Safe forms pass: pgrep -x, pgrep -f '[x]yz' (bracket trick), ps | grep -v grep, kill -0 loops,
-# one-off pgrep -f outside a loop, and mentions inside echo/quotes. Bypass: AGT_GUARD=off, or put
-# `# agt-guard: allow` anywhere in the command.
+# Standalone on purpose (no lib/): a hook must keep working, and fail open, on its own.
+usage() { cat <<'U'
+usage: agt-guard-bash    (run by Claude Code as a PreToolUse hook; reads the hook JSON on stdin)
+
+Deny Bash commands that wait in a `while` or `until` loop on `pgrep -f PATTERN` or
+`ps ... | grep PATTERN`: the loop's own shell has PATTERN in its command line, so it
+matches itself and never ends. The denial tells the agent to use agt-pwait instead.
+Allowed: pgrep -x, bracket patterns (pgrep -f '[j]ob'), grep -v grep, kill -0 loops, a
+one-off pgrep -f outside a loop, and mentions inside quotes. Fails open: bad JSON, a
+missing jq or any internal error allows the command.
+
+Bypass: AGT_GUARD=off in the environment, or the comment `# agt-guard: allow` in the command.
+
+Register it in ~/.claude/settings.json (install.sh links it into ~/.claude/hooks/):
+  "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [
+    {"type": "command", "command": "$HOME/.claude/hooks/agt-guard-bash"}]}]}
+
+Exit status: 0, with the decision as JSON on stdout (none means allow); 1 for an argument
+other than -h/--help (not 2, which Claude Code would treat as "block").
+U
+}
+case ${1:-} in
+  '') ;;
+  -h | --help) usage; exit 0 ;;
+  *) echo "agt-guard-bash: unexpected argument '$1' (it takes none; try --help)" >&2; exit 1 ;;
+esac
 
 [ "${AGT_GUARD:-}" = off ] && exit 0
 command -v jq >/dev/null 2>&1 || exit 0
