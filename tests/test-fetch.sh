@@ -61,12 +61,29 @@ check "-f with -n overwrites NAME.md" 0 10 agt-fetch -d other -n mynotes -f "$U/
 expect "same name" "other/mynotes.md"
 check "no mynotes-2" 1 1 test -e other/mynotes-2.md
 
+# URLs: curl must not treat [] and {} as globs; awk must not turn \b into a backspace
+H=127.0.0.1-$port   # host part of default file names
+check "[] in the URL" 0 10 agt-fetch -d url "$U/page.html?filter[name]=x"
+expect "  saved" "saved url/$H-page.md"
+check "{} in the URL" 0 10 agt-fetch -d url "$U/page.html?v={1,2}&uniq=braces"
+expect "  saved" "saved url/$H-page-2.md"
+check "  index has the URL as given" 0 1 grep -qF "	$U/page.html?v={1,2}&uniq=braces	" url/index.tsv
+check "  fetched as given (no final_url)" 1 1 grep -q '^final_url:' "url/$H-page-2.md"
+check "backslash in the URL" 0 10 agt-fetch -d url "$U/page.html?x=a\\b&uniq=backslash"
+check "  again: found as already saved" 0 10 agt-fetch -d url "$U/page.html?x=a\\b&uniq=backslash"
+expect "  says already saved" "already saved $U/page.html?x=a\\b"
+check "redirect to file:// refused" 1 10 agt-fetch -d url "$U/page.html?to=file:///etc/hostname"
+
 check "HTTP 404 -> 1" 1 10 agt-fetch "$U/missing.html"
 expect "says HTTP 404" "HTTP 404"
 check "nothing saved for 404" 1 1 bash -c 'ls sources | grep -q missing'
 check "over -m MB -> 1" 1 10 agt-fetch -m 1 "$U/big.txt"
 expect "says too large" "larger than 1 MB"
 check "nothing saved when too large" 1 1 bash -c 'ls sources | grep -q big'
+check "-m 0 -> 2" 2 1 agt-fetch -m 0 "$U/page.html"
+expect "says at least 1" "-m needs a whole number of at least 1"
+check "-t 0 -> 2" 2 1 agt-fetch -t 0 "$U/page.html"
+expect "says at least 1" "-t needs a whole number of at least 1"
 check "not http -> 2" 2 1 agt-fetch ftp://example.org/x
 check "no URL -> 2" 2 1 agt-fetch
 check "two URLs -> 2" 2 1 agt-fetch "$U/a" "$U/b"

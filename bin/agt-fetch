@@ -18,8 +18,8 @@ printed instead.
 Options:
   -d DIR      where to save (default ./sources)
   -n NAME     file name stem (default: from the URL's host and path)
-  -m MB       refuse downloads larger than MB megabytes (default 20)
-  -t SECS     download timeout (default 60)
+  -m MB       refuse downloads larger than MB megabytes (default 20, at least 1)
+  -t SECS     download timeout (default 60, at least 1)
   -f          fetch and save again even if already saved (overwrites that URL's file)
   -k          also keep the raw HTML as NAME.raw.html
   -h, --help  show this help
@@ -54,8 +54,12 @@ shift $((OPTIND - 1))
 [ $# -eq 1 ] || agt_misuse "one URL at a time"
 url=$1
 case $url in http://* | https://*) ;; *) agt_misuse "not an http(s) URL: $url" ;; esac
-agt_need_int -m "$maxmb"
-agt_need_int -t "$tmo"
+need_pos() { # OPTION VALUE: usage error unless VALUE is a whole number >= 1 (curl takes 0 as "no limit")
+  agt_need_int "$1" "$2"
+  [ "$((10#$2))" -ge 1 ] || agt_misuse "$1 needs a whole number of at least 1, not '$2'"
+}
+need_pos -m "$maxmb"; need_pos -t "$tmo"
+maxmb=$((10#$maxmb)) tmo=$((10#$tmo))   # 10#: a leading 0 is not octal
 case $name in */*) agt_misuse "-n NAME must not contain '/'" ;; esac
 for c in curl pandoc python3; do
   command -v "$c" >/dev/null || { echo "agt-fetch: $c is required" >&2; exit 1; }
@@ -65,20 +69,23 @@ done
 mkdir -p -- "$dir" || exit 1
 index=$dir/index.tsv
 [ -s "$index" ] || printf 'fetched\tfile\tsha256\turl\ttitle\n' >"$index"
-lookup() { # COLUMN VALUE -> file name of the last index row with VALUE in COLUMN (or nothing)
-  awk -F'\t' -v c="$1" -v v="$2" 'NR > 1 && $c == v { f = $2 } END { print f }' "$index"; }
+lookup() { # COLUMN VALUE -> file name in the last index row with VALUE in COLUMN (or nothing)
+  # the value goes through the environment: awk -v would turn \ sequences into other characters
+  AGT_V=$2 awk -F'\t' -v c="$1" 'NR > 1 && $c == ENVIRON["AGT_V"] { f = $2 } END { print f }' "$index"
+}
 # already saved from this URL?
 prev=$(lookup 4 "$url")
 if [ "$force" = 0 ] && [ -n "$prev" ] && [ -e "$dir/$prev" ]; then
   echo "$dir/$prev"; echo "agt-fetch: already saved $url (use -f to refetch)" >&2; exit 0
 fi
 
-# download to $tmp/body
+# download to $tmp/body. -g: [] and {} in the URL are literal, not curl globs.
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/agt-fetch.XXXXXX") || exit 1
 trap 'rm -rf -- "$tmp"' EXIT
 maxb=$((maxmb * 1024 * 1024))
 ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
-meta=$(curl -sS -L --max-redirs 10 --max-time "$tmo" --max-filesize "$maxb" -A "$ua" \
+meta=$(curl -sS -g -L --max-redirs 10 --proto =http,https --proto-redir =http,https \
+  --max-time "$tmo" --max-filesize "$maxb" -A "$ua" \
   -H 'Accept: text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8' \
   -o "$tmp/body" -w '%{http_code}\n%{content_type}\n%{url_effective}' -- "$url")
 crc=$?
