@@ -4,9 +4,9 @@ Vendor-neutral configuration and helper scripts for coding agents, kept under gi
 `$HOME` as symlinks, so editing a file in the checkout changes the live configuration. Claude
 Code-specific parts are under `claude/`.
 
-Requirements: Linux, bash 4.4+ and GNU tools (coreutils, findutils, sed, procps). The `agt`
-scripts use `/proc`, `stat -c`, `find -printf`, `date -I` and GNU sed, so they do not run on
-macOS or BSD as is.
+Requirements: Linux, bash 4.4+ and GNU tools (coreutils, findutils, sed, procps); `agt-fetch`
+also needs flock (util-linux), pandoc and python3. The `agt` scripts use `/proc`, `stat -c`,
+`find -printf`, `date -I` and GNU sed, so they do not run on macOS or BSD as is.
 
 ## Install, check, uninstall
 
@@ -88,7 +88,7 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-ws`        | `init` a research workspace (folders, CLAUDE.md rules) or show its `status`     |
 
 - Bash scripts needing only the tools under Requirements (git, curl for some); they work from
-  any shell or agent. `agt-fetch` also needs pandoc and python3 (pdftotext for PDF text).
+  any shell or agent. `agt-fetch` also needs flock, pandoc and python3 (pdftotext for PDF text).
 - Exit codes: 0 ok, 1 condition false or failed, 2 usage, 124 timeout (`agt-run` keeps the
   command's code; 137 if the command ignored TERM and was killed 10 s later). A usage error
   prints the synopsis and `Try 'agt-X --help'` on stderr. `agt-pwait`, `agt-until`, `agt-run`

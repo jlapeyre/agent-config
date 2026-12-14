@@ -23,11 +23,12 @@
 - README rewritten, shorter and most important first: install, layout, what is not managed, agt.
 - New `agt-fetch`: save a web page, PDF or Word file as markdown in `./sources` with a url/date/
   sha256 header, indexed in `sources/index.tsv`; a URL or content already saved is not saved
-  again; warns on short or login/bot-check pages. Needs pandoc and python3.
+  again; warns on short or login/bot-check pages. Needs pandoc, python3 and flock.
 - New `agt-ws`: `init` a research workspace (`sources/`, `notes/`, `work/`, `CLAUDE.md` rules) or
   show its `status` (sizes, disk, newest files, sources no note mentions).
 - New hook `hooks/agt-log-web` (from `agt-hook-log`): PostToolUse, logs WebFetch/WebSearch calls
-  to `sources/fetch-log.jsonl` when that directory exists. `links.txt` links it to
+  to `sources/fetch-log.jsonl` in workspaces (where `sources/index.tsv` exists; `agt-ws init`
+  creates it empty), ignoring other tools even without a matcher. `links.txt` links it to
   `~/.claude/hooks/agt-log-web`; register it by hand (README). `install.sh`'s reminder names both
   hooks.
 - Every tool, `agt` and the hooks take `-h` and `--help`, with help that says what the tool
@@ -40,8 +41,17 @@
 - `agt-git-state`: the `private:` line names whichever of `README.md`, `AGENTS.md`, `CLAUDE.md`
   exist in `private/` (`AGENTS.md` was not reported).
 - Tests: `test-help.sh` (every bin/ script and hook answers `-h`/`--help`, rejects an unknown
-  option), `test-fetch.sh` (local HTTP server; skipped without pandoc), `test-ws.sh` (`agt-ws`,
-  `agt-log-web`).
+  option), `test-fetch.sh` (own server `tests/fetch-server.py`; skipped without pandoc), `test-ws.sh`
+  (`agt-ws`, `agt-log-web`); one test runs `agt-ws init`, `agt-fetch` and `agt-log-web` together.
+- Review fixes: `agt-until http` passes `[]` and `{}` in URLs through (curl `--globoff`);
+  `agt-run` masking cannot loop forever, and a command that ignores the timeout's TERM gets KILL
+  10 s later; whole-number options refuse leading zeros (bash reads `010` as octal); `agt-ws init`
+  puts `work/` on a line of its own in `.gitignore`; `agt-ws status` counts a source as mentioned
+  only by its whole name or URL; `agt-guard-bash` scans only the loop, not what follows it.
+- `agt-fetch` hardening: the index is locked (parallel runs are safe), writes are atomic and
+  checked, output names are safe and `-f` refetches, content is judged by its bytes as well as
+  the Content-Type, URLs are literal (no curl globbing), redirects to non-http(s) are refused,
+  `-m`/`-t` must be at least 1, and text inside a `<form>` is kept.
 
 ## 0.2.1
 - Repo renamed `agt` -> `agent-config` (the tool is still `agt`); README updated.
