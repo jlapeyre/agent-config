@@ -44,8 +44,7 @@ shift $((OPTIND - 1))
 [ $# -ge 1 ] || agt_misuse "missing COMMAND"
 [[ $timeout =~ ^([0-9]+\.?[0-9]*|\.[0-9]+)[smhd]?$ ]] || agt_misuse "-t needs a number of seconds, not '$timeout'"
 agt_need_int -n "$lines"
-agt_need_int -w "$cols"
-[ "$cols" -ge 1 ] || agt_misuse "-w must be at least 1"
+agt_need_pos -w "$cols"
 
 redact() {
   awk '
