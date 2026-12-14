@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agt: research workspace: init folders + CLAUDE.md rules, or status (sizes, unused sources)
+# agt: research workspace: init folders + AGENTS.md rules, or status (sizes, unused sources)
 set -u
 # shellcheck source=../lib/agt-cli.sh
 . "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-cli.sh"
@@ -11,16 +11,18 @@ Set up, or check on, a research workspace in DIR (default: the current directory
 folder where an agent saves its sources with agt-fetch, keeps notes, and writes a report.
 
   init    Create DIR/sources (saved pages, listed in sources/index.tsv), DIR/notes (with
-          a findings.md template) and DIR/work (scratch, added to DIR/.gitignore), and a
-          CLAUDE.md with the workspace rules for the agent. Never overwrites anything: if
-          CLAUDE.md exists without the rules, they are printed for you to add. The
-          agt-log-web hook logs only where sources/index.tsv exists.
+          a findings.md template) and DIR/work (scratch, added to DIR/.gitignore), an
+          AGENTS.md with the workspace rules for the agent, and a CLAUDE.md that imports
+          it (@AGENTS.md), since Claude Code reads CLAUDE.md. Never overwrites anything:
+          if AGENTS.md exists without the rules, they are printed for you to add; if
+          CLAUDE.md exists without the import, you are told to add it. The agt-log-web
+          hook logs only where sources/index.tsv exists.
   status  Show each folder's size and file count, free disk space, the newest files, how
           many pages were saved and how many WebFetch/WebSearch calls were logged (by the
           agt-log-web hook), and the saved sources that no note or report (top-level .md
-          file) mentions by file name or URL as a whole word (foo-2 does not mention foo).
-          Warns when the workspace is over $AGT_WS_WARN_MB megabytes (default 2048) or the
-          disk is more than 95% full.
+          file other than AGENTS.md and CLAUDE.md) mentions by file name or URL as a whole
+          word (foo-2 does not mention foo). Warns when the workspace is over
+          $AGT_WS_WARN_MB megabytes (default 2048) or the disk is more than 95% full.
 
 Options:
   -h, --help  show this help
@@ -59,7 +61,8 @@ rules() { cat <<'R'
 R
 }
 
-# init: folders, findings template, work/ in .gitignore, CLAUDE.md; never overwrites a file
+# init: folders, findings template, work/ in .gitignore, AGENTS.md with the rules and a
+# CLAUDE.md that imports it; never overwrites a file
 if [ "$cmd" = init ]; then
   mkdir -p -- "$d/sources" "$d/notes" "$d/work" || exit 1
   # an empty index marks the workspace for agt-log-web; agt-fetch adds the header row
@@ -71,13 +74,37 @@ if [ "$cmd" = init ]; then
     [ -s "$gi" ] && [ -n "$(tail -c 1 -- "$gi")" ] && echo >>"$gi"
     echo 'work/' >>"$gi"
   fi
+  # a: state of AGENTS.md, c: of CLAUDE.md (new = created now)
+  a=new c=new
+  if [ ! -e "$d/AGENTS.md" ]; then
+    { echo "# $(basename -- "$(readlink -f -- "$d")")"; echo; rules; } >"$d/AGENTS.md" || exit 1
+  elif grep -qF -- "$marker" "$d/AGENTS.md"; then a=ok
+  else a=add
+  fi
   if [ ! -e "$d/CLAUDE.md" ]; then
-    { echo "# $(basename -- "$(readlink -f -- "$d")")"; echo; rules; } >"$d/CLAUDE.md"
-    echo "agt-ws: created sources/ notes/ work/ and CLAUDE.md in $d"
-  elif grep -qF -- "$marker" "$d/CLAUDE.md"; then
-    echo "agt-ws: folders ready; CLAUDE.md already has the workspace rules"
-  else
-    echo "agt-ws: folders ready; $d/CLAUDE.md exists, so it was not changed. Add these rules to it:"
+    printf '%s\n' '<!-- Claude Code reads CLAUDE.md; the workspace rules are in AGENTS.md (agt-ws). -->' \
+      '@AGENTS.md' >"$d/CLAUDE.md" || exit 1
+  elif grep -qE '(^|[[:space:]])@(\./)?AGENTS\.md([[:space:]]|$)' -- "$d/CLAUDE.md"; then c=imports
+  elif grep -qF -- "$marker" "$d/CLAUDE.md"; then c=rules   # made by an older agt-ws
+  else c=add
+  fi
+  if [ "$a$c" = newnew ]; then
+    echo "agt-ws: created sources/ notes/ work/, AGENTS.md and CLAUDE.md in $d"
+    exit 0
+  fi
+  echo "agt-ws: folders ready in $d"
+  case $a in
+    new) echo "agt-ws: created AGENTS.md" ;;
+    ok) echo "agt-ws: AGENTS.md already has the workspace rules" ;;
+  esac
+  case $c in
+    new) echo "agt-ws: created CLAUDE.md (imports AGENTS.md)" ;;
+    imports) echo "agt-ws: CLAUDE.md already imports AGENTS.md" ;;
+    rules) echo "agt-ws: CLAUDE.md already has the workspace rules" ;;
+    add) echo "agt-ws: $d/CLAUDE.md exists, so it was not changed. For Claude Code to read the rules, add this line to it: @AGENTS.md" ;;
+  esac
+  if [ "$a" = add ]; then
+    echo "agt-ws: $d/AGENTS.md exists, so it was not changed. Add these rules to it:"
     echo; rules
   fi
   exit 0
@@ -111,7 +138,7 @@ if [ -d "$d/sources" ]; then
   refs=$(mktemp) || exit 1
   trap 'rm -f -- "$refs"' EXIT
   { find "$d/notes" -type f -name '*.md' -print0 2>/dev/null
-    find "$d" -maxdepth 1 -type f -name '*.md' ! -name CLAUDE.md -print0; } | xargs -0r cat -- >"$refs"
+    find "$d" -maxdepth 1 -type f -name '*.md' ! -name AGENTS.md ! -name CLAUDE.md -print0; } | xargs -0r cat -- >"$refs"
   for s in "$d"/sources/*.md; do   # one line per source: NAME <tab> URL from its header
     [ -e "$s" ] || continue
     printf '%s\t%s\n' "$(basename -- "$s" .md)" "$(sed -n '2,8s/^url: "\(.*\)"$/\1/p' -- "$s" | head -n 1)"

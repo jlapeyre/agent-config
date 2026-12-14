@@ -85,7 +85,7 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-kill`      | TERM a process tree, then KILL; never kills its own ancestors                   |
 | `agt-git-state` | repo root, main checkout, branch, upstream, dirty counts, worktrees, `private/` |
 | `agt-fetch`     | save a web page or PDF as markdown in `./sources`: url/date header, indexed     |
-| `agt-ws`        | `init` a research workspace (folders, CLAUDE.md rules) or show its `status`     |
+| `agt-ws`        | `init` a research workspace (folders, AGENTS.md rules) or show its `status`     |
 
 - Bash scripts needing only the tools under Requirements (git, curl for some); they work from
   any shell or agent. `agt-fetch` also needs flock, pandoc and python3 (pdftotext for PDF text).
@@ -105,10 +105,11 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 It fails open (bad JSON, no `jq`, internal error). Bypass: `AGT_GUARD=off` in the environment, or
 `# agt-guard: allow` in the command.
 
-Research workspaces: `agt-ws init DIR` makes `sources/`, `notes/`, `work/` and a `CLAUDE.md`
+Research workspaces: `agt-ws init DIR` makes `sources/`, `notes/`, `work/` and an `AGENTS.md`
 telling the agent to save every source it relies on with `agt-fetch` (the page itself, not a
-WebFetch summary) and to record claims in `notes/findings.md`. `agt-ws status` shows sizes and
-the saved sources nothing mentions. The `hooks/agt-log-web` PostToolUse hook appends each
+WebFetch summary) and to record claims in `notes/findings.md`, plus a `CLAUDE.md` that imports
+it (`@AGENTS.md`) for Claude Code. Existing files are never changed. `agt-ws status` shows
+sizes and the saved sources nothing mentions. The `hooks/agt-log-web` PostToolUse hook appends each
 WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project with
 `sources/index.tsv`, which `agt-ws init` and `agt-fetch` create); elsewhere it does nothing.
 

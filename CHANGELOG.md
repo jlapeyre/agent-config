@@ -24,7 +24,8 @@
 - New `agt-fetch`: save a web page, PDF or Word file as markdown in `./sources` with a url/date/
   sha256 header, indexed in `sources/index.tsv`; a URL or content already saved is not saved
   again; warns on short or login/bot-check pages. Needs pandoc, python3 and flock.
-- New `agt-ws`: `init` a research workspace (`sources/`, `notes/`, `work/`, `CLAUDE.md` rules) or
+- New `agt-ws`: `init` a research workspace (`sources/`, `notes/`, `work/`, the rules in
+  `AGENTS.md`, and a `CLAUDE.md` that imports them with `@AGENTS.md`; never overwrites a file) or
   show its `status` (sizes, disk, newest files, sources no note mentions).
 - New hook `hooks/agt-log-web` (from `agt-hook-log`): PostToolUse, logs WebFetch/WebSearch calls
   to `sources/fetch-log.jsonl` in workspaces (where `sources/index.tsv` exists; `agt-ws init`
