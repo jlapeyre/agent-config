@@ -105,7 +105,8 @@ Research workspaces: `agt-ws init DIR` makes `sources/`, `notes/`, `work/` and a
 telling the agent to save every source it relies on with `agt-fetch` (the page itself, not a
 WebFetch summary) and to record claims in `notes/findings.md`. `agt-ws status` shows sizes and
 the saved sources nothing mentions. The `hooks/agt-log-web` PostToolUse hook appends each
-WebFetch/WebSearch call to `sources/fetch-log.jsonl` when that directory exists.
+WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project with
+`sources/index.tsv`, which `agt-ws init` and `agt-fetch` create); elsewhere it does nothing.
 
 ## Tests
 

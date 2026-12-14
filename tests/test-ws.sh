@@ -13,11 +13,16 @@ check "folders made" 0 1 test -d "$d/ws/sources" -a -d "$d/ws/notes" -a -d "$d/w
 check "findings template" 0 1 grep -q '^# Findings' "$d/ws/notes/findings.md"
 check "CLAUDE.md has the rules" 0 1 grep -qxF '## Workspace rules (agt-ws)' "$d/ws/CLAUDE.md"
 check "work/ ignored" 0 1 grep -qx 'work/' "$d/ws/.gitignore"
+check "empty sources/index.tsv (workspace marker)" 0 1 test -f "$d/ws/sources/index.tsv" -a ! -s "$d/ws/sources/index.tsv"
+check "status: empty index counts 0 fetches" 0 3 agt-ws status "$d/ws"
+expect "0 fetches, not -1" "sources indexed: 0 fetches"
 echo "my note" >>"$d/ws/notes/findings.md"
 check "init again" 0 2 agt-ws init "$d/ws"
 expect "rules already there" "already has the workspace rules"
 check "one work/ line" 0 1 test "$(grep -cx 'work/' "$d/ws/.gitignore")" = 1
 check "findings not overwritten" 0 1 grep -qx "my note" "$d/ws/notes/findings.md"
+printf 'fetched\tfile\n' >"$d/ws/sources/index.tsv"
+check "index.tsv not overwritten" 0 2 bash -c 'agt-ws init "$1" >/dev/null && grep -q fetched "$1/sources/index.tsv"' _ "$d/ws"
 mkdir "$d/own"; echo "# mine" >"$d/own/CLAUDE.md"
 check "init with own CLAUDE.md" 0 2 agt-ws init "$d/own"
 expect "not changed, rules printed" "exists, so it was not changed"
@@ -57,7 +62,7 @@ check "unknown command -> 2" 2 1 agt-ws clean
 check "too many args -> 2" 2 1 agt-ws init a b
 check "option as DIR -> 2" 2 1 agt-ws status -x
 
-# agt-log-web: logs to sources/fetch-log.jsonl in $CLAUDE_PROJECT_DIR, else the hook's cwd
+# agt-log-web: logs to sources/fetch-log.jsonl in $CLAUDE_PROJECT_DIR, else the event's cwd
 ev='{"session_id":"s1","cwd":"%s","tool_name":"WebFetch","tool_input":{"url":"https://example.org"},"tool_response":"summary"}'
 log=$d/ws/sources/fetch-log.jsonl
 # shellcheck disable=SC2059
@@ -71,4 +76,14 @@ check "hook falls back to the event cwd" 0 1 test "$(wc -l <"$log")" = 2
 check "hook: no sources/ -> nothing, exit 0" 0 2 bash -c 'printf "$1" "$2" | CLAUDE_PROJECT_DIR=$2 "$3"; test ! -e "$2/sources"' _ "$ev" "$d/own/work" "$H"
 check "hook: bad JSON -> exit 0" 0 2 bash -c 'echo "not json" | CLAUDE_PROJECT_DIR=$1 "$2"' _ "$d/ws" "$H"
 check "hook: bad JSON logs nothing" 0 1 test "$(wc -l <"$log")" = 2
+# regression: any sources/ directory (common in code repos) was taken for a workspace, and
+# every tool call was logged when the hook was registered without a matcher
+mkdir -p "$d/repo/sources"
+check "hook: sources/ without index.tsv -> nothing" 0 2 bash -c 'printf "$1" "$2" | CLAUDE_PROJECT_DIR=$2 "$3"; test ! -e "$2/sources/fetch-log.jsonl"' _ "$ev" "$d/repo" "$H"
+bash_ev='{"session_id":"s1","cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls"},"tool_response":"x"}'
+check "hook: other tool -> nothing, no stdout" 0 2 bash -c 'out=$(printf "$1" "$2" | CLAUDE_PROJECT_DIR=$2 "$3") && test -z "$out"' _ "$bash_ev" "$d/ws" "$H"
+check "hook: other tool not logged" 0 1 test "$(wc -l <"$log")" = 2
+check "hook: WebSearch logged, no stdout" 0 2 bash -c 'out=$(printf "$1" "$2" | sed s/WebFetch/WebSearch/ | CLAUDE_PROJECT_DIR=$2 "$3") && test -z "$out"' _ "$ev" "$d/ws" "$H"
+check "hook: WebSearch line added" 0 1 test "$(wc -l <"$log")" = 3
+check "hook: JSON array -> exit 0" 0 2 bash -c 'echo "[1]" | CLAUDE_PROJECT_DIR=$1 "$2"' _ "$d/ws" "$H"
 t_done

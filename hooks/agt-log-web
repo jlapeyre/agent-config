@@ -5,11 +5,13 @@ usage() { cat <<'U'
 usage: agt-log-web    (run by Claude Code as a PostToolUse hook; reads the hook JSON on stdin)
 
 Log each WebFetch and WebSearch call to sources/fetch-log.jsonl in the project
-($CLAUDE_PROJECT_DIR, else the hook's cwd), one JSON object per line with the time,
-session, tool, input and response. The response is what the agent saw: for WebFetch that
-is a summary of the page, not the page itself (agt-fetch saves the page). Does nothing if
-that sources/ directory does not exist, so it is silent outside agt-ws workspaces. Never
-blocks or changes the tool call. Needs python3 (without it, logs nothing).
+($CLAUDE_PROJECT_DIR, else the "cwd" field of the hook JSON), one JSON object per line
+with the time, session, tool, input and response. The response is what the agent saw: for
+WebFetch that is a summary of the page, not the page itself (agt-fetch saves the page).
+Logs only if sources/index.tsv exists there (agt-ws init and agt-fetch create it), so it
+is silent outside agt-ws workspaces, and ignores other tools even when registered without
+a matcher. Prints nothing and never blocks or changes the tool call. Needs python3
+(without it, logs nothing).
 
 Register it in ~/.claude/settings.json (install.sh links it into ~/.claude/hooks/):
   "hooks": {"PostToolUse": [{"matcher": "WebFetch|WebSearch", "hooks": [
@@ -25,7 +27,7 @@ case ${1:-} in
   *) echo "agt-log-web: unexpected argument '$1' (it takes none; try --help)" >&2; exit 1 ;;
 esac
 command -v python3 >/dev/null || exit 0
-# Find the project's sources/ directory and append one JSON line; flock keeps parallel calls
+# Find the workspace (sources/index.tsv) and append one JSON line; flock keeps parallel calls
 # from interleaving. Any error (bad JSON, unwritable file) is silently ignored.
 python3 -I -c '
 import json, os, sys, fcntl, datetime
@@ -33,8 +35,10 @@ try:
     ev = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
+if not isinstance(ev, dict) or ev.get("tool_name") not in ("WebFetch", "WebSearch"):
+    sys.exit(0)
 for root in (os.environ.get("CLAUDE_PROJECT_DIR"), ev.get("cwd")):
-    if root and os.path.isdir(os.path.join(root, "sources")):
+    if isinstance(root, str) and root and os.path.isfile(os.path.join(root, "sources", "index.tsv")):
         break
 else:
     sys.exit(0)

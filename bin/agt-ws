@@ -10,10 +10,11 @@ usage: agt-ws init [DIR]
 Set up, or check on, a research workspace in DIR (default: the current directory): a
 folder where an agent saves its sources with agt-fetch, keeps notes, and writes a report.
 
-  init    Create DIR/sources (saved pages), DIR/notes (with a findings.md template) and
-          DIR/work (scratch, added to DIR/.gitignore), and a CLAUDE.md with the workspace
-          rules for the agent. Never overwrites anything: if CLAUDE.md exists without the
-          rules, they are printed for you to add.
+  init    Create DIR/sources (saved pages, listed in sources/index.tsv), DIR/notes (with
+          a findings.md template) and DIR/work (scratch, added to DIR/.gitignore), and a
+          CLAUDE.md with the workspace rules for the agent. Never overwrites anything: if
+          CLAUDE.md exists without the rules, they are printed for you to add. The
+          agt-log-web hook logs only where sources/index.tsv exists.
   status  Show each folder's size and file count, free disk space, the newest files, how
           many pages were saved and how many WebFetch/WebSearch calls were logged (by the
           agt-log-web hook), and the saved sources that no note or report (top-level .md
@@ -60,6 +61,8 @@ R
 # init: folders, findings template, work/ in .gitignore, CLAUDE.md; never overwrites a file
 if [ "$cmd" = init ]; then
   mkdir -p -- "$d/sources" "$d/notes" "$d/work" || exit 1
+  # an empty index marks the workspace for agt-log-web; agt-fetch adds the header row
+  [ -e "$d/sources/index.tsv" ] || : >"$d/sources/index.tsv"
   [ -e "$d/notes/findings.md" ] || printf '# Findings\n\n<!-- claim | supporting excerpt | source file | used in report? -->\n' >"$d/notes/findings.md"
   gi=$d/.gitignore
   if ! grep -qxE '/?work/?' -- "$gi" 2>/dev/null; then   # work/ not ignored yet
@@ -93,7 +96,7 @@ read -r pct avail < <(df -P -m -- "$d" | awk 'NR == 2 { sub("%", "", $5); print 
 echo "  total    $total MB; disk ${pct}% used, ${avail} MB free"
 [ "$total" -gt "${AGT_WS_WARN_MB:-2048}" ] && echo "  WARNING: workspace is over ${AGT_WS_WARN_MB:-2048} MB"
 [ "$pct" -gt 95 ] && echo "  WARNING: disk is ${pct}% full"
-[ -f "$d/sources/index.tsv" ] && echo "  sources indexed: $(($(wc -l <"$d/sources/index.tsv") - 1)) fetches"
+[ -f "$d/sources/index.tsv" ] && echo "  sources indexed: $(tail -n +2 -- "$d/sources/index.tsv" | wc -l) fetches"
 [ -f "$d/sources/fetch-log.jsonl" ] && echo "  WebFetch/WebSearch calls logged: $(wc -l <"$d/sources/fetch-log.jsonl")"
 
 echo "newest files:"
