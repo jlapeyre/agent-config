@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.0 (unreleased)
+- Repo grows from the `agt` toolkit into dotfiles for coding-agent configuration, installed by symlinks.
+- New layout: `shared/AGENTS.md` (vendor-neutral global instructions), `claude/CLAUDE.md` (imports
+  `@~/.agents/AGENTS.md`, then Claude Code-only rules), `claude/agents/deep-worker.md`,
+  `claude/rules/julia.md` (path-scoped to `*.jl`, `Project.toml`, `Manifest.toml`). The text comes
+  from the live `~/.claude/CLAUDE.md`, split with wording kept.
+- `links.txt`: install manifest (`<repo-relative source> <destination>`; a glob source links each
+  match into the destination directory).
+- `install.sh` rewritten: driven by `links.txt`; links `~/.agents/AGENTS.md`, `~/.claude/{CLAUDE.md,
+  agents,rules,hooks/agt-guard-bash}`, `~/.local/bin/agt*`. Reports ok/link/relink/backup/prune per
+  link; moves real files and directories to `${XDG_STATE_HOME:-~/.local/state}/agent-config/backup/`
+  before linking; never deletes real files. New options `-n/--dry-run`, `--check`, `--uninstall`.
+- Changed: `install.sh` no longer takes a target-directory argument (bin links always go to
+  `~/.local/bin`, as listed in `links.txt`); an argument is now a usage error.
+- `settings.json` is still not managed; `install.sh` prints a reminder of the hook command
+  `$HOME/.claude/hooks/agt-guard-bash` when it creates the hook link.
+- tests/test-install.sh (runs against a temporary `$HOME`); run-tests.sh shellchecks install.sh.
+- tests/test-pwait.sh no longer leaves a temp dir behind.
+- README rewritten for the broader purpose: layout, what is and is not managed, installer usage.
+
 ## 0.2.1
 - Repo renamed `agt` -> `agent-config` (the tool is still `agt`); README updated.
 - README: register the hook via the stable path `$HOME/.claude/hooks/agt-guard-bash`, a symlink to
