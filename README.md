@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T17:43-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T17:47-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -31,9 +31,9 @@ Supports Linux and macOS.
 | Documents do not show their edit time and model | `agt-stamp`               | tests               |
 | Agents ask more than the owner can answer       | `agt-questions`           | rule text, tests    |
 
-Each part states its problem in full where it is described. Checked by: *script*, *hook*,
-*settings*, *CI* and *Claude Code* act on their own; *tests*: a tested helper, which works only
-when an agent runs it; *rule text*: an instruction that nothing checks.
+Each part states its problem where it is described. Checked by: *script*, *hook*, *settings*,
+*CI* and *Claude Code* act on their own; *tests*: a tested helper that an agent must choose to
+run; *rule text*: nothing checks it.
 
 ## Requirements
 
@@ -92,7 +92,7 @@ it, and `agt-guard-bash` allows every command when it cannot find `jq`.
   - Style: no filler. Shorthand in writing for the owner has no rule yet, only `plainenglish/`.
   - Opening files: a file opened in an editor or viewer takes the owner's focus.
   - Git: a merge commit per theme over small commits, so history reads at two levels. Not
-    addressed yet: a small repository needs less.
+    addressed yet: that workflow is more than a small repository needs.
   - Markdown: tables that read as text; edit stamps.
   - Shell helpers: `agt` instead of hand-written loops.
   - Delegation: a long session fills its context and loses its work when it ends. Subagents stop
@@ -107,8 +107,7 @@ it, and `agt-guard-bash` allows every command when it cannot find `jq`.
 - `hooks/`: an agent can ignore a rule, not a hook (see Processes, Web sources).
 - `bin/`, `lib/`: the `agt` helpers; each group below opens with its problem.
 - `tests/`, `.github/workflows/`: the helpers must behave the same on Linux and macOS.
-- `links.txt`, `install.sh`: the files stay under git, not loose in `$HOME`; the installer links
-  each into place and backs up what it replaces; `--check` finds a missing or wrong link.
+- `links.txt`, `install.sh`: the files stay under git, not loose in `$HOME`, and are linked there.
 
 `links.txt` has one `<repo-relative source>  <destination>` per line (`#` comments and blank
 lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
@@ -201,19 +200,18 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
   command's code; 137 if the command ignored TERM and was killed 10 s later). A usage error
   prints the synopsis and `Try 'agt-X --help'` on stderr. `agt-pwait`, `agt-until`, `agt-run`
   time out after 540 s by default, under the Bash tool's 600 s cap.
-- `while pgrep -f X` never ends because it matches its own command line; `agt-ps` and `agt-pwait`
-  ignore their own ancestors and descendants. For a process the agent started, `run_in_background`
-  is still best.
+
+### Processes: waiting and stopping
+
+A `while pgrep -f X` loop never ends, because the pattern also matches the loop's own command line,
+and a kill aimed at a process tree can take the agent's own shell with it. `agt-ps` and `agt-pwait`
+ignore their own ancestors and descendants, and `agt-kill` never signals its own ancestors. For a
+process the agent started, `run_in_background` is still best.
+
 - `-x NAME` (`agt-ps`, `agt-pwait`) matches differently by system. Linux compares the
   executable's file name, cut to 15 characters; macOS compares the base name of argv[0] at full
   length. A script started as `./build.sh` is `build.sh` on Linux and `bash` on macOS: use `-f`
   for scripts.
-- `agt-run` masks `NAME=value` when NAME contains TOKEN, SECRET, KEY, PASS, AUTH, COOKIE or
-  CREDENTIAL, and literal values (6+ chars) of such environment variables. Best-effort only.
-- Edit stamps: `shared/AGENTS.md` (Markdown) has agents that finish editing a prose markdown file
-  put `<!-- edited 2026-12-14T21:45-05:00 claude-opus-5-5 -->` at its top: newest first; the newest
-  is updated instead when it has today's date and the same model; at most 10. Not for changelogs,
-  logs, data or fetched sources. `agt-stamp` writes it.
 
 `hooks/agt-guard-bash` denies Bash commands with a `while`/`until` loop using `pgrep -f PAT` or
 `ps ... | grep PAT`, and points to `agt-pwait`. It allows `pgrep -x`, bracket patterns
@@ -221,28 +219,54 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 It fails open (bad JSON, no `jq`, internal error). Bypass: `AGT_GUARD=off` in the environment, or
 `# agt-guard: allow` in the command.
 
-Research workspaces: `agt-ws init DIR` makes `sources/`, `notes/`, `work/` and an `AGENTS.md`
-telling the agent to save every source it relies on with `agt-fetch` (the page itself, not a
-WebFetch summary) and to record claims in `notes/findings.md`, plus a `CLAUDE.md` that imports
-it (`@AGENTS.md`) for Claude Code. Existing files are never changed. `agt-ws status` shows
-sizes and the saved sources nothing mentions. The `hooks/agt-log-web` PostToolUse hook appends each
-WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project with
-`sources/index.tsv`, which `agt-ws init` and `agt-fetch` create); elsewhere it does nothing.
+### Running commands
 
-Agent work files: `agt-private init` sets up `private/` at the top of a repository's main
-checkout. It adds `/private`, `/HANDOFF.md` and `/ORCHESTRATOR_HANDOFF.md` to
-`.git/info/exclude` (never to a tracked file), runs `git init` in `private/` without a remote
-(agents commit there and never push), makes `briefs/`, `agent-reports/`, `plainenglish/`,
-`sources/`, `cache/` and `archive/`, and writes `README.md`, `AGENTS.md`, `.gitignore`,
-`decisions.md` and `questions.md` where missing. It never overwrites a file, edits a tracked file
-or commits, and it refuses in a linked worktree. The rules are in `shared/AGENTS.md` (Private
-Project Workspace).
+A plain call can hang, flood the agent's context or show a secret. `agt-run`, when an agent uses
+it, adds a timeout, caps the output and masks secrets, best effort: `NAME=value` when NAME
+contains TOKEN, SECRET, KEY, PASS, AUTH, COOKIE or CREDENTIAL, and literal values (6+ chars) of
+such environment variables.
 
-Questions for the owner: `agt-questions add` appends a numbered entry (title, context pointers,
-why the owner is needed, options, default) to the repository's ledger, `private/questions.md`,
-and prints its ID. `agt-questions list` shows, per ledger, the open and blocking entries and the
-age of the oldest open one; `agt-questions lint` checks the format. An entry is closed by hand.
-The rules are in `shared/AGENTS.md` (Questions for the owner).
+### Web sources and research workspaces
+
+WebFetch hands an agent a summary of a page, and the agent cites the summary as if it were the page.
+`agt-ws init DIR` makes `sources/`, `notes/`, `work/` and an `AGENTS.md` telling the agent to save
+every source it relies on with `agt-fetch` (the page itself, not a WebFetch summary) and to record
+claims in `notes/findings.md`, plus a `CLAUDE.md` that imports it (`@AGENTS.md`) for Claude Code.
+Existing files are never changed. `agt-ws status` shows sizes and the saved sources nothing
+mentions. The `hooks/agt-log-web` PostToolUse hook appends each WebFetch/WebSearch call to
+`sources/fetch-log.jsonl` in a workspace (a project with `sources/index.tsv`, which `agt-ws init`
+and `agt-fetch` create); elsewhere it does nothing.
+
+### Work files in a repository
+
+A new session starts with no memory of the last: plans and half-done work that no file records are
+redone or contradicted, and the files that record them must stay out of the public history.
+`agt-private init` sets up `private/` at the top of a repository's main checkout. It adds
+`/private`, `/HANDOFF.md` and `/ORCHESTRATOR_HANDOFF.md` to `.git/info/exclude` (never to a tracked
+file), runs `git init` in `private/` without a remote (agents commit there and never push), makes
+`briefs/`, `agent-reports/`, `plainenglish/`, `sources/`, `cache/` and `archive/`, and writes
+`README.md`, `AGENTS.md`, `.gitignore`, `decisions.md` and `questions.md` where missing. It never
+overwrites a file, edits a tracked file or commits, and it refuses in a linked worktree. The rules
+are in `shared/AGENTS.md` (Private Project Workspace).
+
+An agent in a linked worktree may not know where its checkout's notes are: `agt-git-state` prints
+the checkout, worktree and branch, and names the files in the main `private/` to read first.
+
+### Edit stamps
+
+A plan or report does not show when it was last revised, or by which model, so a stale one passes
+for current. `agt-stamp` writes the stamp line (line 1 of this file is one); the Markdown rule in
+`shared/AGENTS.md` says when.
+
+### Questions for the owner
+
+Agents stop to ask, and collect questions in reports, faster than one person can answer; work waits
+on questions that had a reasonable default. `agt-questions add` appends a numbered entry (title,
+context pointers, why the owner is needed, options, default) to the repository's ledger,
+`private/questions.md`, and prints its ID. `agt-questions list` shows, per ledger, the open and
+blocking entries and the age of the oldest open one; `agt-questions lint` checks the format. An
+entry is closed by hand. The rules in `shared/AGENTS.md` (Questions for the owner) have agents
+decide by default, ask only above a stated bar, and apply a default while a question is open.
 
 ## Tests
 
