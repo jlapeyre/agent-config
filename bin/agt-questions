@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# agt: owner questions: add an entry to private/questions.md, list counts per ledger, lint it
+set -u
+# shellcheck source=../lib/agt-cli.sh
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-cli.sh"
+usage() { cat <<'U'
+usage: agt-questions add -t TITLE -c CTX -w WHY -o OPTS -d DEFAULT [-b] [DIR]
+       agt-questions [list] [DIR...]
+       agt-questions lint [DIR...]
+
+Keep the questions agents ask the owner in one ledger per repository: private/questions.md
+at the top of the main checkout (agt-private init creates it). DIR is any directory in the
+repository, the current one by default; a linked worktree or private/ itself also works.
+
+  add     Append an entry to the ledger and print its ID, SLUG:Qn. The slug and the next
+          free number n are on the ledger's line 1; add increments the number, so numbers
+          are never reused. The entry it writes:
+            ### SLUG:Qn [open] [blocking] TITLE
+            at: YYYY-MM-DD    today
+            ctx: CTX          path:line pointers to the context
+            why: WHY          why the owner is needed (the asking-bar clause it meets)
+            opts: OPTS        the options: a) ...; b) ...
+            default: DEFAULT  the option in force until the owner answers
+          Each value is one line. -b marks the entry blocking: no default is safe, so that
+          item waits; only a blocking entry may have the default "wait".
+  list    For each repository's ledger: its open entries, the blocking ones among them,
+          the age of the oldest open entry and the ledger's full path; then the totals. A
+          repository without a ledger gets a "no ledger:" line. The default command.
+  lint    Check the ledger, and private/archive/questions-closed.md if it exists. Prints
+          FILE:LINE: MESSAGE for: a bad line 1; a ### line that is not a valid header; an
+          ID with another slug, repeated, or not below next=; an unknown, repeated or empty
+          field; text in an entry that is not a field; a field missing for the status;
+          answer: or decided: in an open entry; [blocking] on a closed entry; "default:
+          wait" without [blocking]; a bad date; an open entry in the archive.
+
+Ledger format. Line 1: <!-- agt-questions ledger v1 slug=SLUG next=N -->; more key=value
+pairs may follow next=N. Text before the first ### line is free. Each entry is a header,
+  ### SLUG:Qn [STATUS] [blocking] TITLE
+then fields "key: value" at column 0 (at, ctx, why, opts, default, answer, decided); an
+indented line continues a field. STATUS is open; answered, once the owner answers (add
+"answer: the owner's words (date)"); or decided, when an agent closes it without the owner
+(add "decided: date, option, why"). Closing is a hand edit. Closed entries move to
+private/archive/questions-closed.md, same format.
+
+Options (add):
+  -t TITLE    one-line title
+  -c CTX      context pointers, e.g. 'bin/agt-doctor:124'
+  -w WHY      why the owner is needed
+  -o OPTS     the options
+  -d DEFAULT  the option in force until the owner answers
+  -b          blocking
+  -h, --help  show this help
+
+Environment: AGT_TODAY (YYYY-MM-DD) stands in for today's date (tests).
+
+Examples:
+  agt-questions add -t 'Name of the new command' -c 'bin/agt-x:1' \
+    -w 'a name the owner types often' -o 'a) agt-x; b) agt-y' -d a
+  agt-questions list ~/git/a ~/git/b
+  agt-questions lint
+
+Exit status: 0 ok; 1 lint found problems, not a git repository, no ledger (add), or the
+ledger was not written; 2 usage error.
+U
+}
+
+cmd=list
+case ${1:-} in
+  add | list | lint) cmd=$1; shift ;;
+esac
+
+err() { echo "agt-questions: $*" >&2; }
+die() { err "$@"; exit 1; }
+
+if [ -n "${AGT_TODAY:-}" ]; then
+  [[ $AGT_TODAY =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || die "AGT_TODAY must be YYYY-MM-DD, not '$AGT_TODAY'"
+  today=$AGT_TODAY
+else
+  today=$(date +%F)
+fi
+line1_re='^<!-- agt-questions ledger v1( [A-Za-z0-9_]+=[^ ]*)* -->$'
+
+main_of() { # DIR: print the main checkout of the repository that holds DIR
+  local d=$1 top o common
+  [ -d "$d" ] || { err "no such directory: $d"; return 1; }
+  top=$(git -C "$d" rev-parse --show-toplevel 2>/dev/null) || { err "not inside a git work tree: $d"; return 1; }
+  # inside private/, git finds that folder's own repository first: take the outer one
+  if [ "$(basename -- "$top")" = private ] &&
+    o=$(git -C "$top/.." rev-parse --show-toplevel 2>/dev/null) && [ "$o" = "$(dirname -- "$top")" ]; then
+    top=$o
+  fi
+  common=$(git -C "$top" rev-parse --path-format=absolute --git-common-dir) || return 1
+  case $common in */.git) dirname -- "$common" ;; *) printf '%s\n' "$top" ;; esac
+}
+
+if [ "$cmd" = add ]; then
+  title='' ctx='' why='' opts='' dflt='' blk=0
+  while getopts ':t:c:w:o:d:bh-:' o; do case $o in
+    t) title=$OPTARG ;;
+    c) ctx=$OPTARG ;;
+    w) why=$OPTARG ;;
+    o) opts=$OPTARG ;;
+    d) dflt=$OPTARG ;;
+    b) blk=1 ;;
+    h) usage; exit 0 ;;
+    *) agt_other_opt "$o" ;;
+  esac; done
+  shift $((OPTIND - 1))
+  [ $# -le 1 ] || agt_misuse "add takes one DIR at most"
+  need() { # OPTION VALUE: a usage error unless VALUE is one non-blank line
+    [[ $2 =~ [^[:space:]] ]] || agt_misuse "add needs $1 with a value"
+    case $2 in *$'\n'* | *$'\r'*) agt_misuse "the value of $1 must be one line" ;; esac
+  }
+  need -t "$title"; need -c "$ctx"; need -w "$why"; need -o "$opts"; need -d "$dflt"
+  case $title in '['*) agt_misuse "the title (-t) must not start with [" ;; esac
+  [ "$dflt" != wait ] || [ "$blk" = 1 ] || agt_misuse "-d wait needs -b: only a blocking entry may wait"
+
+  m=$(main_of "${1:-.}") || exit 1
+  L=$m/private/questions.md
+  [ -f "$L" ] || die "no ledger: $L. Run agt-private init in $m first."
+  l1=''; IFS= read -r l1 <"$L"
+  [[ $l1 =~ $line1_re ]] || die "line 1 of $L is not a ledger header; run agt-questions lint"
+  re=' slug=([A-Za-z0-9._-]+) '
+  [[ $l1 =~ $re ]] || die "line 1 of $L has no valid slug=; run agt-questions lint"
+  slug=${BASH_REMATCH[1]}
+  re=' next=([1-9][0-9]*) '
+  [[ $l1 =~ $re ]] || die "line 1 of $L has no valid next=; run agt-questions lint"
+  n=${BASH_REMATCH[1]}
+  id=$slug:Q$n
+  hdr="### $id [open]"
+  [ "$blk" = 0 ] || hdr="$hdr [blocking]"
+  tmp=''
+  trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+  # temp file in the same folder, then mv: a reader never sees half a ledger
+  if tmp=$(mktemp -- "$m/private/.questions.XXXXXX" 2>/dev/null) && chmod a+r -- "$tmp" && {
+       printf '%s\n' "${l1/ next=$n / next=$((n + 1)) }"
+       tail -n +2 -- "$L"
+       [ -z "$(tail -c 1 -- "$L")" ] || echo   # end an unterminated last line
+       echo
+       printf '%s\n' "$hdr $title" "at: $today" "ctx: $ctx" "why: $why" "opts: $opts" "default: $dflt"
+     } >"$tmp" && mv -f -- "$tmp" "$L"; then
+    tmp=''
+    printf '%s\n' "$id"
+    exit 0
+  fi
+  die "could not write $L. A linked worktree that may not write the main checkout: put the question under ## Open Questions in HANDOFF.md; the agent that merges the branch registers it."
+fi
+
+# list, lint: options, then the repositories (main checkouts, each once)
+while getopts ':h-:' o; do case $o in
+  h) usage; exit 0 ;;
+  *) agt_other_opt "$o" ;;
+esac; done
+shift $((OPTIND - 1))
+[ $# -gt 0 ] || set -- .
+rc=0 roots=()
+for a in "$@"; do
+  m=$(main_of "$a") || { rc=1; continue; }
+  for r in ${roots[@]+"${roots[@]}"}; do [ "$r" != "$m" ] || continue 2; done
+  roots+=("$m")
+done
+
+# days(YYYY-MM-DD): a day number, for ages; no date(1), so no time zone or DST in the sum
+days_awk='
+function days(s,   y, m, d, era, yoe) {
+  y = substr(s, 1, 4) + 0; m = substr(s, 6, 2) + 0; d = substr(s, 9, 2) + 0
+  if (m <= 2) y--
+  era = int(y / 400); yoe = y - era * 400
+  return era * 146097 + yoe * 365 + int(yoe / 4) - int(yoe / 100) + int((153 * (m > 2 ? m - 3 : m + 9) + 2) / 5) + d - 1
+}'
+
+if [ "$cmd" = list ]; then
+  # one ledger: "OPEN BLOCKING OLDEST"; only valid open headers count (lint reports the rest)
+  # shellcheck disable=SC2016  # awk's $0, not the shell's
+  count_awk=$days_awk'
+/^#/ { o = 0 }
+/^### [A-Za-z0-9._-]+:Q[1-9][0-9]* \[open\] / { o = 1; n++; if ($0 ~ /^### [^ ]+ \[open\] \[blocking\] /) b++ }
+o && /^at: / {
+  a = substr($0, 5)
+  if (a ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/ && (min == "" || a < min)) min = a
+  o = 0
+}
+END { printf "%d %d %s\n", n, b, (min == "" ? "-" : days(ENVIRON["AGT_Q_TODAY"]) - days(min) "d") }'
+  export AGT_Q_TODAY=$today
+  to=0 tb=0 tl=0 head=0 none=()
+  for m in ${roots[@]+"${roots[@]}"}; do
+    L=$m/private/questions.md
+    if [ ! -f "$L" ]; then none+=("$m"); continue; fi
+    read -r no nb age < <(awk "$count_awk" "$L") || { err "cannot read $L"; rc=1; continue; }
+    [ "$head" = 1 ] || { printf '%4s %4s %6s  %s\n' open blk oldest ledger; head=1; }
+    printf '%4s %4s %6s  %s\n' "$no" "$nb" "$age" "$L"
+    to=$((to + no)) tb=$((tb + nb)) tl=$((tl + 1))
+  done
+  for m in ${none[@]+"${none[@]}"}; do echo "no ledger: $m (agt-private init there creates one)"; done
+  s=s; [ "$tl" != 1 ] || s=''
+  echo "total: $to open, $tb blocking, in $tl ledger$s"
+  exit $rc
+fi
+
+# lint: the ledger and the archive in one awk run, so IDs are checked across both
+# shellcheck disable=SC2016  # awk's $0 and $i, not the shell's
+lint_awk='
+function err(f, l, msg) { printf "%s:%d: %s\n", f, l, msg; bad = 1 }
+function datebad(s,   m, d) {
+  if (s !~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]$/) return 1
+  m = substr(s, 6, 2) + 0; d = substr(s, 9, 2) + 0
+  return m < 1 || m > 12 || d < 1 || d > 31
+}
+function endentry(   k, req) {
+  if (!inent) return
+  inent = 0
+  split("at ctx why opts default", req, " ")
+  for (k = 1; k <= 5; k++) if (!(req[k] in has)) err(ef, el, "missing field " req[k] ":")
+  if (st == "answered" && !("answer" in has)) err(ef, el, "status answered needs the field answer:")
+  if (st == "decided" && !("decided" in has)) err(ef, el, "status decided needs the field decided:")
+  if (st == "open" && ("answer" in has)) err(ef, el, "answer: in an open entry: set the status to [answered]")
+  if (st == "open" && ("decided" in has)) err(ef, el, "decided: in an open entry: set the status to [decided]")
+  if (blk && st != "open") err(ef, el, "[blocking] on a closed entry")
+  if (dflt == "wait" && !blk) err(ef, el, "default: wait without [blocking]")
+  if (inarch && st == "open") err(ef, el, "open entry in the archive: only closed entries move there")
+}
+BEGIN { ledger = ENVIRON["AGT_Q_LEDGER"] }
+FNR == 1 {
+  endentry(); started = 0; skip = 0; inarch = (FILENAME != ledger)
+  if (!inarch) {
+    line1 = 1
+    if ($0 ~ /^<!-- agt-questions ledger v1( [A-Za-z0-9_]+=[^ ]*)* -->$/) {
+      for (i = 5; i < NF; i++) { k = $i; sub(/=.*/, "", k); v = $i; sub(/^[^=]*=/, "", v); kv[k] = v }
+      if (kv["slug"] ~ /^[A-Za-z0-9._-]+$/) slug = kv["slug"]
+      else err(FILENAME, 1, "line 1: slug=SLUG missing, or not made of A-Z a-z 0-9 . _ -")
+      if (kv["next"] ~ /^[1-9][0-9]*$/) nxt = kv["next"] + 0
+      else err(FILENAME, 1, "line 1: next=N missing, or not a whole number from 1")
+    } else err(FILENAME, 1, "line 1 is not <!-- agt-questions ledger v1 slug=SLUG next=N -->")
+    next
+  }
+}
+/^### / {
+  endentry(); started = 1; skip = 1
+  if ($0 ~ /^### [^ ]*:Q\? /) { err(FILENAME, FNR, "unnumbered ID (Q?) in a ledger: register the question with agt-questions add"); next }
+  if ($0 !~ /^### [A-Za-z0-9._-]+:Q[1-9][0-9]* \[(open|answered|decided)\]( \[blocking\])? [^ ]/) {
+    err(FILENAME, FNR, "not a valid header: ### SLUG:Qn [open|answered|decided] [blocking] TITLE"); next
+  }
+  h = substr($0, 5); sp = index(h, " "); id = substr(h, 1, sp - 1); rest = substr(h, sp + 1)
+  c = index(id, ":Q"); s = substr(id, 1, c - 1); num = substr(id, c + 2) + 0
+  st = rest; sub(/\].*/, "", st); sub(/^\[/, "", st)
+  rest = substr(rest, length(st) + 4)
+  blk = 0
+  if (rest ~ /^\[blocking\] /) { blk = 1; rest = substr(rest, 12) }
+  if (rest ~ /^\[/) err(FILENAME, FNR, "the title starts with [ (a misspelt [blocking]?)")
+  if (slug != "" && s != slug) err(FILENAME, FNR, "slug " s " is not the slug on line 1 of the ledger, " slug)
+  if (id in seen) err(FILENAME, FNR, "ID " id " is repeated (first at " seen[id] ")")
+  else seen[id] = FILENAME ":" FNR
+  if (nxt > 0 && num >= nxt) err(FILENAME, FNR, "ID " id " is not below next=" nxt " on line 1 of the ledger")
+  inent = 1; skip = 0; ef = FILENAME; el = FNR; dflt = ""; field = 0; split("", has)
+  next
+}
+!started || skip { next }
+/^[ \t]*$/ { next }
+/^[ \t]/ { if (!field) err(FILENAME, FNR, "indented text before any field"); next }
+/^[a-z]+:( |$)/ {
+  k = $0; sub(/:.*/, "", k); v = $0; sub(/^[a-z]+:[ \t]*/, "", v); sub(/[ \t]+$/, "", v)
+  if (k !~ /^(at|ctx|why|opts|default|answer|decided)$/) { err(FILENAME, FNR, "unknown field " k ":"); next }
+  if (k in has) err(FILENAME, FNR, "repeated field " k ":")
+  has[k] = 1; field = 1
+  if (v == "") err(FILENAME, FNR, "empty field " k ":")
+  else if (k == "at" && datebad(v)) err(FILENAME, FNR, "at: needs a date YYYY-MM-DD, not " v)
+  if (k == "default") dflt = v
+  next
+}
+{ err(FILENAME, FNR, "text in an entry that is not a field (key: value at column 0)") }
+END {
+  endentry()
+  if (!line1) err(ledger, 1, "empty ledger: line 1 must be <!-- agt-questions ledger v1 slug=SLUG next=N -->")
+  exit bad
+}'
+for m in ${roots[@]+"${roots[@]}"}; do
+  L=$m/private/questions.md A=$m/private/archive/questions-closed.md
+  if [ ! -f "$L" ]; then echo "no ledger: $m (agt-private init there creates one)"; continue; fi
+  f=("$L"); [ ! -f "$A" ] || f+=("$A")
+  if AGT_Q_LEDGER=$L awk "$lint_awk" "${f[@]}"; then echo "ok: ${f[*]}"; else rc=1; fi
+done
+exit $rc

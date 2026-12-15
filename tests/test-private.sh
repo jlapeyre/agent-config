@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for agt-private (init; status and collect are not implemented yet).
+# Tests for agt-private: init and the ledger it seeds (status and collect: not implemented yet).
 # shellcheck disable=SC2016  # $1 etc. in single quotes are for bash -c
 # shellcheck source=lib.sh
 . "$(dirname -- "$0")/lib.sh"
@@ -29,6 +29,9 @@ check "AGENTS.md has the rules" 0 1 grep -qxF '## Private workspace rules (agt-p
 check "AGENTS.md: never push, no remote" 0 1 grep -q 'Never push, and never add a remote unless the owner asks' "$P/AGENTS.md"
 check ".gitignore: heavy data not tracked" 0 1 bash -c 'grep -qx "sources/repos/" "$1" && grep -qx "cache/\*" "$1"' _ "$P/.gitignore"
 check "decisions.md seeded" 0 1 test -s "$P/decisions.md"
+check "questions.md seeded: slug and next= on line 1" 0 1 test "$(head -n 1 "$P/questions.md")" = '<!-- agt-questions ledger v1 slug=r next=1 -->'
+check "seeded ledger passes agt-questions lint" 0 2 agt-questions lint "$d/r"
+check "AGENTS.md has the questions rules" 0 1 grep -qxF '## Questions for the owner (agt-questions)' "$P/AGENTS.md"
 check "outer repo: nothing to commit, private/ not shown" 0 1 clean r
 check "check-ignore names the exclude file for all three" 0 1 bash -c \
   'out=$(git -C "$1" check-ignore -v private HANDOFF.md ORCHESTRATOR_HANDOFF.md) && test "$(grep -c "^\.git/info/exclude:" <<<"$out")" = 3' _ "$d/r"
@@ -36,12 +39,14 @@ check "no commit made in private/" 1 1 git -C "$P" rev-parse -q --verify HEAD
 
 # run again: nothing changes, nothing overwritten
 echo "my note" >>"$P/README.md"
+echo "my ledger note" >>"$P/questions.md"
 cp "$(ex r)" "$d/ex.before"; (cd "$P" && find . -path ./.git -prune -o -print | sort) >"$d/files.before"
 check "init again" 0 5 agt-private init "$d/r"
 expect "already set up" "agt-private: already set up: $d/r/private"
 check "exclude file unchanged" 0 1 cmp -s "$(ex r)" "$d/ex.before"
 check "file list unchanged" 0 1 bash -c 'cd "$1" && find . -path ./.git -prune -o -print | sort | cmp -s - "$2"' _ "$P" "$d/files.before"
 check "README.md not overwritten" 0 1 grep -qx "my note" "$P/README.md"
+check "questions.md not overwritten" 0 1 grep -qx "my ledger note" "$P/questions.md"
 # run from inside private/, whose own repository git finds first: refused, nothing nested
 cp "$P/.git/info/exclude" "$d/pex.before"
 check "init inside private/ -> 1" 1 5 bash -c 'cd "$1/briefs" && agt-private init' _ "$P"
@@ -59,10 +64,26 @@ mkrepo old; mkdir "$d/old/private"; echo "plan" >"$d/old/private/plan.md"; echo 
 check "init: private/ with files" 0 5 agt-private init "$d/old"
 expect "rules printed for the own AGENTS.md" "AGENTS.md exists without the private workspace rules"
 expect "rules in output" "## Private workspace rules (agt-private)"
+expect "questions rules printed too" "AGENTS.md exists without the questions rules"
+expect "questions rules in output" "## Questions for the owner (agt-questions)"
 check "files kept" 0 1 test "$(cat "$d/old/private/plan.md")" = plan
 check "own AGENTS.md untouched" 0 1 test "$(cat "$d/old/private/AGENTS.md")" = "# mine"
 check "git init ran" 0 1 test -d "$d/old/private/.git"
 check "outer repo clean" 0 1 clean old
+
+# an AGENTS.md with the workspace rules but not the questions rules: only those are printed
+mkrepo half; mkdir "$d/half/private"; printf '# mine\n\n## Private workspace rules (agt-private)\n' >"$d/half/private/AGENTS.md"
+cp "$d/half/private/AGENTS.md" "$d/half.before"
+check "init: AGENTS.md without the questions rules" 0 5 agt-private init "$d/half"
+expect "questions rules printed" "AGENTS.md exists without the questions rules"
+check "workspace rules not printed" 1 1 grep -q "without the private workspace rules" <<<"$T_OUT"
+check "that AGENTS.md untouched" 0 1 cmp -s "$d/half/private/AGENTS.md" "$d/half.before"
+
+# the slug is the folder name, with characters lint does not accept made -
+mkrepo 'a b+c'
+check "init: folder name with a space" 0 5 agt-private init "$d/a b+c"
+check "slug a-b-c" 0 1 test "$(head -n 1 "$d/a b+c/private/questions.md")" = '<!-- agt-questions ledger v1 slug=a-b-c next=1 -->'
+check "that ledger passes lint" 0 2 agt-questions lint "$d/a b+c"
 
 # a tracked .gitignore with the names: warn, never edit it
 mkrepo gi; printf 'private/\nHANDOFF.md\n' >"$d/gi/.gitignore"; git -C "$d/gi" add .gitignore; git -C "$d/gi" commit -qm gi

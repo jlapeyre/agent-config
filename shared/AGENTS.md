@@ -1,3 +1,4 @@
+<!-- edited 2026-12-15T12:56-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:23-05:00 claude-opus-5-5 -->
 ## Communication Style
 - **Direct and factual:** State the technical facts immediately. Eliminate conversational filler, hook sentences, dramatic contrast (e.g., "It's not X, it's Y"), and rhetorical transitions (e.g., "Here's the thing," "What is distinctive is").
@@ -68,3 +69,23 @@ Instruct every worker subagent to obey the following stop conditions so no singl
 - **Worktrees:** If working inside a `git worktree` where `private/` is absent, check the main repository checkout's `private/` directory (or symlink it) rather than duplicating notes.
 - **Exclude Only:** `private/`, `HANDOFF.md` and `ORCHESTRATOR_HANDOFF.md` are listed only in `.git/info/exclude` (`/private`, `/HANDOFF.md`, `/ORCHESTRATOR_HANDOFF.md`), never in a tracked file such as `.gitignore`. To set this up in a repository, run `agt-private init` in its main checkout.
 - **Local Commits Only:** `private/` is its own git repository. Commit what you write there to that repository; never push it, and never add a remote unless the owner asks.
+
+## Questions for the owner
+
+- **Decide by default.** The owner answers few questions: decide, log the decision in `private/decisions.md`, and
+  continue.
+- **Ask only if** (1) it is a preference with no technical tiebreak that the owner will see or type often (a command
+  name, a file location, the wording of a global rule); (2) undoing your default later costs over an hour of agent
+  work or touches published state (pushed history, a release, a public interface, existing data, another
+  repository); (3) it is outside your authority (money, credentials, publishing, deleting data that cannot be
+  regenerated, sending data to a third party); or (4) the owner's instructions conflict. At most 3 open questions
+  per task: decide the rest.
+- **Register it** with `agt-questions add` (`-h` for usage): it appends the entry to the main checkout's
+  `private/questions.md` and prints its ID, `<slug>:Q<n>`. Give a default, apply it and keep working. Blocking
+  (`-b`) only under (3) and when no other work can come first; then stop that item, not the task. No ledger: run
+  `agt-private init` in the main checkout first. A worktree agent that cannot write there puts the question under
+  `## Open Questions` in its `HANDOFF.md`; the agent that merges the branch registers it.
+- **Cite the ID** in proposals, handoffs and reports. Never copy the question there, and never add an answer slot.
+- **Close** an entry by hand: `[answered]` with `answer:` (the owner's words, the date), or `[decided]` with
+  `decided:` (date, option, why) when you close it without the owner. Apply it, log it in `private/decisions.md`,
+  move the entry to `private/archive/questions-closed.md`, and run `agt-questions lint`.

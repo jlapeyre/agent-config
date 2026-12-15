@@ -1,3 +1,4 @@
+<!-- edited 2026-12-15T12:56-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -100,6 +101,7 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-ws`        | `init` a research workspace (folders, AGENTS.md rules) or show its `status`     |
 | `agt-private`   | `init` a repo's local-only `private/` folder: exclude lines, own git repo       |
 | `agt-stamp`     | add or update the edit stamp (time, model ID) atop a prose markdown file        |
+| `agt-questions` | questions for the owner: `add` to a repo's ledger, `list` counts, `lint` format |
 
 - Bash scripts needing only the tools under Requirements (git, curl for some); they work from
   any shell or agent. `agt-fetch` also needs flock, pandoc and python3 (pdftotext for PDF text).
@@ -135,9 +137,16 @@ Agent work files: `agt-private init` sets up `private/` at the top of a reposito
 checkout. It adds `/private`, `/HANDOFF.md` and `/ORCHESTRATOR_HANDOFF.md` to
 `.git/info/exclude` (never to a tracked file), runs `git init` in `private/` without a remote
 (agents commit there and never push), makes `briefs/`, `agent-reports/`, `plainenglish/`,
-`sources/`, `cache/` and `archive/`, and writes `README.md`, `AGENTS.md`, `.gitignore` and
-`decisions.md` where missing. It never overwrites a file, edits a tracked file or commits, and it
-refuses in a linked worktree. The rules are in `shared/AGENTS.md` (Private Project Workspace).
+`sources/`, `cache/` and `archive/`, and writes `README.md`, `AGENTS.md`, `.gitignore`,
+`decisions.md` and `questions.md` where missing. It never overwrites a file, edits a tracked file
+or commits, and it refuses in a linked worktree. The rules are in `shared/AGENTS.md` (Private
+Project Workspace).
+
+Questions for the owner: `agt-questions add` appends a numbered entry (title, context pointers,
+why the owner is needed, options, default) to the repository's ledger, `private/questions.md`,
+and prints its ID. `agt-questions list` shows, per ledger, the open and blocking entries and the
+age of the oldest open one; `agt-questions lint` checks the format. An entry is closed by hand.
+The rules are in `shared/AGENTS.md` (Questions for the owner).
 
 ## Tests
 
