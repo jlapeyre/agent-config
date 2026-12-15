@@ -22,6 +22,10 @@ agent-config/backup/<time>/<path under ~>, then linked), prune (dangling link in
 repo in a glob destination directory), skip (glob with no match); unlink and keep with
 --uninstall.
 
+First, except with --uninstall, bin/agt-doctor checks the prerequisites (bash 4.4+ and GNU
+tools first in PATH, jq, pandoc, ...) and prints one line per problem plus the commands that
+fix them. It only warns: the links need none of these tools, and the exit status is the same.
+
 Exit status: 0 ok, 1 --check found problems or an entry failed, 2 usage error.
 EOF
 }
@@ -44,6 +48,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$mode" != check ] || dry=1
+# Prerequisites first: bin/agt-doctor is bash 3.2-safe and found without readlink -f, so a Mac
+# with /bin/bash 3.2 or BSD tools first in PATH gets its report before anything else runs.
+# Warn only: the links need none of those tools. Keep this script bash 3.2-safe too.
+prereqs=ok
+if [ "$mode" != uninstall ]; then "$(dirname -- "$0")/bin/agt-doctor" || prereqs=missing; fi
 root=$(dirname -- "$(readlink -f -- "$0")")
 manifest=$root/links.txt
 [ -f "$manifest" ] || { echo "install.sh: missing $manifest" >&2; exit 2; }
@@ -186,6 +195,8 @@ if [ "$mode" = uninstall ]; then
   if [ -d "$broot" ]; then echo "backups (not restored) are in $(tilde "$broot")/"
   else echo "backups: none (would be in $(tilde "$broot")/)"; fi
 fi
+[ "$prereqs" = ok ] ||
+  echo "warning: prerequisites missing (need/path lines at the top; the links work without them); check again with $(tilde "$root")/bin/agt-doctor"
 [ "$errors" = 0 ] || exit 1
 [ "$mode" != check ] || [ "$changes" = 0 ] || exit 1
 exit 0
