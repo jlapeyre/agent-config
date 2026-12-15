@@ -1,11 +1,32 @@
 ## Git
 
-- Make a branch, for features or bugs, etc. Make small commits, with clear comments. At the end of a theme of work, do a merge commit
-  back into main with no ff and a good commit message. This allows both a high level history and detailed history with git log.
-- If the coding agent is new to an existing repo, there may be a lot of changes to make, bug fixes, doc fixes, reorg, etc.
-  First make changes that have small to no effect on observable behavior. Make a version bump or change and release. Next if there are
-  bigger fixes or additions, do another release. The idea is to clean up to the extent possible the existing repo and record the state with
-  a release. Then if desired go on with further changes and releases, including possible breaking changes.
+- Branches, commit size, merges and releases follow the project's profile (next section).
+
+## Project profile
+
+Each git repository declares a profile: a bundle of workflow settings (git, commits, plan and
+handoff files, tests, releases). Full text in `~/.agents/profiles/<name>.md`.
+- `small`: commit straight to main; no plan or handoff files; no release steps.
+- `large`: a branch per feature, small commits, `merge --no-ff` into main; HANDOFF.md; tests
+  pass before each merge; no release steps.
+
+- Declaration: a plain line `Project profile: small` (or `large`; not in a comment or code
+  block) in the repo root's `AGENTS.md` (`CLAUDE.md` if there is no AGENTS.md) or in
+  `private/AGENTS.md`; in a worktree, look in the main checkout's files too:
+  `grep -m1 -Hs '^Project profile:' AGENTS.md CLAUDE.md private/AGENTS.md`. Lines right after
+  it that name a setting (`- releases: ...`) override that setting. Precedence: the owner's
+  word in the session, those lines, the profile, then the other rules in these files.
+- Read the profile file before the first step it governs (branch, commit, merge, plan or
+  handoff file, subagent brief), unless its text is already in context.
+- No line, or an unknown name: the main session asks the owner once: "This repo has no project
+  profile. Is it small or large?", with the two summaries above and "I'll record it in
+  AGENTS.md; say 'private' to keep it out of the repo." It writes the line itself (an exception
+  to delegating all edits) in `AGENTS.md` (new file if needed; `CLAUDE.md` if only that
+  exists) and commits it alone, even on main. For "private": `private/AGENTS.md`, with
+  `private/` added to `.git/info/exclude` if not ignored. Never ask again once the line exists.
+- Subagents and non-interactive sessions never ask. The main session names the profile in each
+  brief; a subagent with no profile in its brief or the files stops before its first commit and
+  returns `blocked_on_questions: no project profile`.
 
 ## Markdown
 
