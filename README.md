@@ -1,3 +1,4 @@
+<!-- edited 2026-12-14T22:11-05:00 claude-opus-5-5 -->
 # agent-config
 
 Vendor-neutral configuration and helper scripts for coding agents, kept under git and installed into
@@ -38,7 +39,7 @@ PATH lines for sh/bash/zsh and fish; exit 1 if a required item is missing.
 
     shared/AGENTS.md       vendor-neutral global instructions
     shared/skills/         skills, one link each (none yet)
-    claude/CLAUDE.md       imports ~/.agents/AGENTS.md (line 1), then Claude Code-only instructions
+    claude/CLAUDE.md       imports ~/.agents/AGENTS.md first, then Claude Code-only instructions
     claude/agents/         Claude Code subagents (deep-worker.md)
     claude/rules/          path-scoped rules (julia.md: *.jl, Project.toml, Manifest.toml)
     hooks/                 Claude Code hooks: agt-guard-bash, agt-log-web (see below)
@@ -97,6 +98,7 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-doctor`    | check prerequisites (bash 4.4+, GNU tools first in PATH, jq, ...); print fixes  |
 | `agt-fetch`     | save a web page or PDF as markdown in `./sources`: url/date header, indexed     |
 | `agt-ws`        | `init` a research workspace (folders, AGENTS.md rules) or show its `status`     |
+| `agt-stamp`     | add or update the edit stamp (time, model ID) atop a prose markdown file        |
 
 - Bash scripts needing only the tools under Requirements (git, curl for some); they work from
   any shell or agent. `agt-fetch` also needs flock, pandoc and python3 (pdftotext for PDF text).
@@ -109,6 +111,10 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
   is still best.
 - `agt-run` masks `NAME=value` when NAME contains TOKEN, SECRET, KEY, PASS, AUTH, COOKIE or
   CREDENTIAL, and literal values (6+ chars) of such environment variables. Best-effort only.
+- Edit stamps: `shared/AGENTS.md` (Markdown) has agents that finish editing a prose markdown file
+  put `<!-- edited 2026-12-14T21:45-05:00 claude-opus-5-5 -->` at its top: newest first; the newest
+  is updated instead when it has today's date and the same model; at most 10. Not for changelogs,
+  logs, data or fetched sources. `agt-stamp` writes it.
 
 `hooks/agt-guard-bash` denies Bash commands with a `while`/`until` loop using `pgrep -f PAT` or
 `ps ... | grep PAT`, and points to `agt-pwait`. It allows `pgrep -x`, bracket patterns

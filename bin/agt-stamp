@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# agt: add or update the edit stamp (date-time, model) at the top of a markdown file
+set -u
+# shellcheck source=../lib/agt-cli.sh
+. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-cli.sh"
+usage() { cat <<'U'
+usage: agt-stamp [-m MODEL] FILE...
+
+Put an edit stamp at the top of each markdown FILE, once an agent has finished editing it:
+  <!-- edited 2026-12-14T21:45-05:00 claude-opus-5-5 -->
+the local time to the minute with its UTC offset (date -Iminutes), then MODEL. The stamp
+goes on line 1, or right after YAML front matter (a first line --- up to the next ---).
+Stamps form one block there, newest first. If the newest stamp has today's date and the
+same MODEL, its time is updated instead of adding a line. At most 10 stamps are kept; the
+oldest are dropped (git history has them). A symlink is followed: the file it points to is
+changed. The file is replaced atomically (temp file, then mv) and keeps its mode. Prints
+"add FILE" or "update FILE".
+
+Run it once per file, when your edits to it for the task are done, not after each edit.
+Not for files that date their own entries (CHANGELOG.md, decision logs), logs, data,
+generated files or fetched sources.
+
+Options:
+  -m MODEL    model ID of the agent that edited FILE (default: $AGT_MODEL); one word,
+              without <, > or --
+  -h, --help  show this help
+
+Examples:
+  agt-stamp -m claude-opus-5-5 README.md docs/plan.md
+  AGT_MODEL=gpt-5.1 agt-stamp NOTES.md
+
+Exit status: 0 ok, 1 a FILE is missing, not a regular file or not written (the other FILEs
+are still stamped), 2 usage error.
+U
+}
+model=${AGT_MODEL:-}
+while getopts ':m:h-:' o; do case $o in
+  m) model=$OPTARG ;;
+  h) usage; exit 0 ;;
+  *) agt_other_opt "$o" ;;
+esac; done
+shift $((OPTIND - 1))
+[ -n "$model" ] || agt_misuse "missing MODEL: give -m MODEL or set AGT_MODEL"
+# A model with a space would make a line the stamp pattern does not match; -- or > could end
+# the HTML comment.
+case $model in *[[:space:][:cntrl:]\<\>]* | *--*)
+  agt_misuse "MODEL must be one word without <, > or --, not '$model'" ;;
+esac
+[ $# -gt 0 ] || agt_misuse "missing FILE"
+
+max=10
+stamp_re='^<!-- edited ([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z) ([^ ]+) -->$'
+now=$(date -Iminutes)
+if ! [[ $now =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z)$ ]]; then
+  echo "agt-stamp: 'date -Iminutes' printed '$now', not a time like 2026-12-14T21:45-05:00" >&2
+  exit 1
+fi
+today=${now%%T*}
+new="<!-- edited $now $model -->"
+rc=0 tmp=
+trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
+trap 'exit 130' INT TERM HUP
+
+err() { echo "agt-stamp: $*" >&2; rc=1; }
+
+stamp() { # FILE: add or update its stamp
+  local f=$1 t lines n fm=0 i old=() verb=add
+  [ -e "$f" ] || { err "$f: no such file"; return; }
+  [ -f "$f" ] || { err "$f: not a regular file"; return; }
+  t=$(readlink -f -- "$f")   # write the target, so a symlink stays a symlink
+  [ -r "$t" ] && [ -w "$t" ] || { err "$f: not readable and writable"; return; }
+  mapfile -t lines <"$t" || { err "$f: cannot read"; return; }
+  n=${#lines[@]}
+  if [ "$n" -gt 0 ] && [ "${lines[0]}" = --- ]; then   # front matter: up to the next ---
+    for ((i = 1; i < n; i++)); do
+      if [ "${lines[i]}" = --- ]; then fm=$((i + 1)); break; fi
+    done
+  fi
+  for ((i = fm; i < n; i++)); do   # the stamp block right after it
+    [[ ${lines[i]} =~ $stamp_re ]] || break
+    old+=("${lines[i]}")
+  done
+  if [ ${#old[@]} -gt 0 ] && [[ ${old[0]} =~ $stamp_re ]] &&
+     [ "${BASH_REMATCH[1]}" = "$today" ] && [ "${BASH_REMATCH[3]}" = "$model" ]; then
+    old=("${old[@]:1}") verb=update
+  fi
+  tmp=$(mktemp -- "$(dirname -- "$t")/.agt-stamp.XXXXXX") || { err "$f: cannot make a temp file"; return; }
+  # The rest of the file is copied by tail, byte for byte (a missing last newline stays missing).
+  if {
+       if [ "$fm" -gt 0 ]; then printf '%s\n' "${lines[@]:0:fm}"; fi
+       printf '%s\n' "$new" "${old[@]:0:max-1}"
+       tail -n +$((i + 1)) -- "$t"
+     } >"$tmp" && chmod --reference="$t" -- "$tmp" && mv -f -- "$tmp" "$t"; then
+    tmp=
+    printf '%-6s %s\n' "$verb" "$f"
+  else
+    rm -f -- "$tmp"; tmp=
+    err "$f: not written"
+  fi
+}
+
+for f in "$@"; do stamp "$f"; done
+exit $rc

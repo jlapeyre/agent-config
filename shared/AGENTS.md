@@ -1,3 +1,4 @@
+<!-- edited 2026-12-14T22:06-05:00 claude-opus-5-5 -->
 ## Communication Style
 - **Direct and factual:** State the technical facts immediately. Eliminate conversational filler, hook sentences, dramatic contrast (e.g., "It's not X, it's Y"), and rhetorical transitions (e.g., "Here's the thing," "What is distinctive is").
 - **Substance over style:** Write to explain mechanics, trade-offs, and implementation details clearly, not to sound impressive or persuasive. Avoid buzzwords, marketing phrasing, and high-level summaries meant for soundbites.
@@ -21,6 +22,14 @@
 ## Markdown
 
 - Align columns in markdown tables so that they are human readable as text files
+- Edit stamp: when you have finished editing a prose markdown file for a task (report, plan, handoff, README,
+  AGENTS.md, CLAUDE.md and the like), before committing, put a line at its top:
+  `<!-- edited 2026-12-14T21:45-05:00 claude-opus-5-5 -->`: the time to the minute with UTC offset (`date -Iminutes`)
+  and your model ID (the one your system prompt or environment gives). Line 1, or right after YAML front matter;
+  the stamps form one block there, newest first. If the newest stamp has today's date and your model, update its time
+  instead of adding a line. Keep at most 10 (drop the oldest). Use `agt-stamp -m <your model ID> FILE...` when available.
+  Not for files that date their own entries (CHANGELOG.md, decision logs), logs and data appended to often, generated
+  files, fetched sources (`sources/`), repos the owner does not own, or files a project's own rules exclude.
 
 ## Shell helpers (`agt`)
 
