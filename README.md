@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T15:26-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T17:17-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -7,11 +7,15 @@ Vendor-neutral configuration and helper scripts for coding agents, kept under gi
 
 Supports Linux and macOS.
 
-Requirements: bash 4.4+ and GNU coreutils, findutils and sed first in PATH; git, curl, procps
-(ps, pgrep); jq (for the `agt-guard-bash` hook); flock, pandoc and python3 (for `agt-fetch`);
-`~/.local/bin` on PATH (for the `agt` links). Optional: poppler (pdftotext, pdfinfo), shellcheck.
-macOS: `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with Homebrew bash and
-the GNU tools' `gnubin` directories ahead of /usr/bin in PATH.
+## Requirements
+
+- Required: bash 4.4+ and GNU coreutils, findutils and sed first in PATH; git, curl, procps
+  (ps, pgrep); jq (for the `agt-guard-bash` hook); flock, pandoc and python3 (for `agt-fetch`);
+  `~/.local/bin` on PATH (for the `agt` links).
+- Optional: poppler (pdftotext, pdfinfo), shellcheck.
+- macOS: `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with Homebrew bash and
+  the GNU tools' `gnubin` directories ahead of /usr/bin in PATH.
+
 `bin/agt-doctor` checks all of this and prints the install command (brew, or apt-get) and the
 PATH lines for sh/bash/zsh and fish; exit 1 if a required item is missing.
 
@@ -72,6 +76,10 @@ lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
   caches, etc. `~/.claude/skills` is not linked whole (it also holds skills synced from claude.ai).
 - `~/.codex`, `~/.gemini`: not yet.
 
+## Settings to add by hand
+
+### Hooks
+
 Register the hooks by hand in `~/.claude/settings.json`, using the stable links (not the
 checkout path), so moving the checkout needs only `./install.sh`. A missing hook path silently turns
 the hook off. `install.sh` prints a reminder when it creates a hook link. `agt-log-web` is
@@ -82,6 +90,8 @@ optional (it only matters for `agt-ws` research workspaces).
         {"type": "command", "command": "$HOME/.claude/hooks/agt-guard-bash"}]}],
       "PostToolUse": [{"matcher": "WebFetch|WebSearch", "hooks": [
         {"type": "command", "command": "$HOME/.claude/hooks/agt-log-web"}]}]}
+
+### Models
 
 Model settings, also by hand in `~/.claude/settings.json`. They enforce what the Model Tiering
 rule in `claude/CLAUDE.md` asks for (no Haiku, no Sonnet):
