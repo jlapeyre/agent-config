@@ -1,24 +1,30 @@
 # shellcheck shell=bash
-# Shared /proc helpers: self-match-safe process lookup. Source, do not execute.
-# Fields after the last ')' of /proc/PID/stat are: state ppid ...
+# Shared process helpers: self-match-safe process lookup. Source, do not execute.
+# ps-based, one code path for Linux (procps) and macOS (BSD ps): every lookup is one ps call.
 
 agt_root() { # directory of the repo, resolving symlinks
   local s=${BASH_SOURCE[1]:-$0}
   s=$(readlink -f -- "$s") && dirname -- "$(dirname -- "$s")"
 }
 
+agt_exists() { # PID exists, zombies included (ps, not kill -0: that fails on other users' PIDs)
+  [ -n "$(ps -p "$1" -o pid= 2>/dev/null)" ]
+}
+
 agt_ppid_of() { # PID -> parent PID (rc 1 if gone)
-  local s st pp _
-  { s=$(<"/proc/$1/stat"); } 2>/dev/null || return 1
-  read -r st pp _ <<<"${s##*) }"
+  local pp
+  pp=$(ps -o ppid= -p "$1" 2>/dev/null)
+  pp=${pp//[[:space:]]/}
+  [ -n "$pp" ] || return 1
   echo "$pp"
 }
 
 agt_state_of() { # PID -> state letter (rc 1 if gone)
-  local s
-  { s=$(<"/proc/$1/stat"); } 2>/dev/null || return 1
-  s=${s##*) }
-  echo "${s%% *}"
+  local st
+  st=$(ps -o stat= -p "$1" 2>/dev/null)
+  st=${st//[[:space:]]/}
+  [ -n "$st" ] || return 1
+  echo "${st:0:1}"
 }
 
 _AGT_ANC=" "
@@ -43,7 +49,7 @@ agt_is_ours() { # PID is an ancestor of, or a descendant of, this script
 
 agt_candidates() { # MODE TARGET -> PIDs (p: pid, x: exact name, f: cmdline regex)
   case $1 in
-    p) [ -d "/proc/$2" ] && echo "$2" ;;
+    p) agt_exists "$2" && echo "$2" ;;
     x) pgrep -x -- "$2" ;;
     f) pgrep -f -- "$2" ;;
   esac
@@ -63,7 +69,7 @@ agt_alive() { # MODE TARGET -> live PIDs, excluding ourselves and zombies
 
 agt_cmdline() { # PID -> truncated command line
   local c
-  c=$(tr '\0' ' ' <"/proc/$1/cmdline" 2>/dev/null)
-  [ -n "$c" ] || c="[$(cut -d' ' -f2 "/proc/$1/stat" 2>/dev/null | tr -d '()')]"
+  c=$(ps -ww -o args= -p "$1" 2>/dev/null)
+  [ -n "$c" ] || c="[$(ps -o comm= -p "$1" 2>/dev/null)]"
   printf '%s\n' "${c:0:${2:-200}}"
 }
