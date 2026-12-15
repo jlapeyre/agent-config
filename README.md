@@ -1,4 +1,4 @@
-<!-- edited 2026-12-14T22:08-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-14T22:11-05:00 claude-opus-5-5 -->
 # agent-config
 
 Vendor-neutral configuration and helper scripts for coding agents, kept under git and installed into
@@ -39,7 +39,7 @@ PATH lines for sh/bash/zsh and fish; exit 1 if a required item is missing.
 
     shared/AGENTS.md       vendor-neutral global instructions
     shared/skills/         skills, one link each (none yet)
-    claude/CLAUDE.md       imports ~/.agents/AGENTS.md (line 1), then Claude Code-only instructions
+    claude/CLAUDE.md       imports ~/.agents/AGENTS.md first, then Claude Code-only instructions
     claude/agents/         Claude Code subagents (deep-worker.md)
     claude/rules/          path-scoped rules (julia.md: *.jl, Project.toml, Manifest.toml)
     hooks/                 Claude Code hooks: agt-guard-bash, agt-log-web (see below)
