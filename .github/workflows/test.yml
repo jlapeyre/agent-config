@@ -4,7 +4,7 @@ name: test
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']   # feature branches: test before the local merge to main
   pull_request:
   schedule:
     - cron: '17 4 * * 1'   # weekly, Monday 04:17 UTC: catches breakage from runner/tool updates
