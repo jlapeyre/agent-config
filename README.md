@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T17:47-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T17:52-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -19,7 +19,7 @@ Supports Linux and macOS.
 | The helpers need tools a stock Mac lacks        | `agt-doctor`, CI          | script, CI          |
 | Agents pad prose, write shorthand, pop up files | Style, Opening files      | rule text, partly   |
 | Git history should show themes and single steps | Git                       | rule text           |
-| Small repositories need a lighter git workflow  | Git                       | not yet             |
+| Small repositories need a lighter git workflow  | nothing yet (see Git)     | not yet             |
 | Long sessions fill the context and burn tokens  | Delegation                | rule text           |
 | Work is lost between sessions or made public    | `HANDOFF.md`, `private/`  | script, rule text   |
 | Rules cannot stop a wrong model or check a plan | `claude/agents/`, Models  | settings, rule text |
@@ -86,29 +86,6 @@ it, and `agt-guard-bash` allows every command when it cannot find `jq`.
     install.sh             installer
     CHANGELOG.md, VERSION  last release, 0.3.0 (agt -V prints it); no releases are made now
 
-### What each part is for
-
-- `shared/AGENTS.md`: rules for any agent, loaded in every session; one group per problem.
-  - Style: no filler. Shorthand in writing for the owner has no rule yet, only `plainenglish/`.
-  - Opening files: a file opened in an editor or viewer takes the owner's focus.
-  - Git: a merge commit per theme over small commits, so history reads at two levels. Not
-    addressed yet: that workflow is more than a small repository needs.
-  - Markdown: tables that read as text; edit stamps.
-  - Shell helpers: `agt` instead of hand-written loops.
-  - Delegation: a long session fills its context and loses its work when it ends. Subagents stop
-    at checkpoints and leave `HANDOFF.md`, a short state file, for the next. Nothing counts tokens.
-  - `private/`: work files in one place, kept out of the public repository.
-  - Questions: when to ask the owner, and where the question goes.
-- `claude/CLAUDE.md`: imports those rules, then Claude Code's: the main session only delegates;
-  a rule says which model does which work, and the settings under Models enforce it.
-- `claude/agents/`: a main session that reads no files cannot check the work against the plan.
-  `plan-keeper` plans, gates each merge and audits; `deep-worker` takes a twice-failed problem.
-- `claude/rules/`: facts for a few file types (here Julia), loaded only for a matching file.
-- `hooks/`: an agent can ignore a rule, not a hook (see Processes, Web sources).
-- `bin/`, `lib/`: the `agt` helpers; each group below opens with its problem.
-- `tests/`, `.github/workflows/`: the helpers must behave the same on Linux and macOS.
-- `links.txt`, `install.sh`: the files stay under git, not loose in `$HOME`, and are linked there.
-
 `links.txt` has one `<repo-relative source>  <destination>` per line (`#` comments and blank
 lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
 `<destination>/<basename>`; otherwise the destination is the link path. Current entries:
@@ -123,6 +100,29 @@ lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
 | `hooks/agt-log-web`    | `~/.claude/hooks/agt-log-web`                                         |
 | `bin/*`                | `~/.local/bin/<name>`                                                 |
 | `shared/skills/*`      | `~/.claude/skills/<name>` (no skills yet: `install.sh` prints `skip`) |
+
+### What each part is for
+
+- `shared/AGENTS.md`: rules for any agent, loaded in every session; one group per problem.
+  - Style: no filler. Shorthand in writing for the owner has no rule yet, only `plainenglish/`.
+  - Opening files: a file opened in an editor or viewer takes the owner's focus.
+  - Git: a merge commit per theme over small commits, so history reads at two levels. Not
+    addressed yet: that workflow is more than a small repository needs.
+  - Markdown: tables that read as text; edit stamps.
+  - Shell helpers: `agt` instead of hand-written loops.
+  - Delegation: a long session fills its context and loses its work when it ends. Subagents stop
+    at checkpoints and leave `HANDOFF.md`, a short state file, for the next. Nothing counts tokens.
+  - `private/`: work files in one place, kept out of the public repository.
+  - Questions: when to ask the owner, and where the question goes.
+- `claude/CLAUDE.md`: imports those rules, then Claude Code's: the main session only delegates;
+  a rule says which model does which work; the settings under Models block the models it forbids.
+- `claude/agents/`: a main session that reads no files cannot check the work against the plan.
+  `plan-keeper` plans, gates each merge and audits; `deep-worker` takes a twice-failed problem.
+- `claude/rules/`: facts for a few file types (here Julia), loaded only for a matching file.
+- `hooks/`: an agent can ignore a rule, not a hook (see Processes, Web sources).
+- `bin/`, `lib/`: the `agt` helpers; each group below opens with its problem.
+- `tests/`, `.github/workflows/`: the helpers must behave the same on Linux and macOS.
+- `links.txt`, `install.sh`: the files stay under git, not loose in `$HOME`, and are linked there.
 
 ## Not managed
 
