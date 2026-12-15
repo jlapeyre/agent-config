@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T18:07-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T18:24-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -307,7 +307,8 @@ Each name says what the folder holds, and each kind of document has one place, s
 name, so a surprising result can be traced to its instructions. `plainenglish/` keeps documents
 for the owner apart from the terse files agents write for each other. A `cache/` entry was costly
 and is kept; `work/` is scratch, and `private/` has none: throwaway files go in the session's
-temporary directory. Nothing is deleted: disk space is cheap, redoing work is not.
+temporary directory. Finished work moves to `archive/` and is never deleted: disk space is cheap,
+redoing work is not.
 
 `sources/` has the same name and job in both layouts: `agt-fetch` saves a page there once and
 lists it in `index.tsv`, and the agent cites the saved copy. Two differences: in a repository,
