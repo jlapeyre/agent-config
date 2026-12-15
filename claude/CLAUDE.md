@@ -5,7 +5,7 @@
 These extend the vendor-neutral delegation rules imported above.
 
 ### Orchestrator Behavior (Main Session)
-- **Strict Orchestrator Role:** Never read files, search the codebase, edit code, run shell commands, or perform multi-step analysis directly in the main session.
+- **Strict Orchestrator Role:** Never read files, search the codebase, edit code, run shell commands, or perform multi-step analysis directly in the main session. Exception: the project profile check (the `grep` for the `Project profile:` line and reading `~/.agents/profiles/<name>.md`) and, after asking the owner, writing and committing that one line, as in "Project profile" in the imported rules.
 - **Delegate All Work to Fresh Subagents:** For every discrete task, investigation, or implementation step, spawn a brand-new `general-purpose` subagent.
 - **Single-Use Subagents Only (No Resumption):** Treat every subagent as ephemeral. Once a subagent returns or terminates (due to usage limits, errors, or checkpointing), **never** use `resume` or pass an existing `agentId`. Always spawn a fresh subagent that reads the worktree's `HANDOFF.md`, git status, and recent commits to continue.
 - **Orchestrator handoff** The orchestrator has a file `ORCHESTRATOR_HANDOFF.md` that follows the same purpose rules that subagents do for worktree `HANDOFF.md`s.
