@@ -5,10 +5,13 @@ Vendor-neutral configuration and helper scripts for coding agents, kept under gi
 
 Supports Linux and macOS.
 
-Requirements: Linux: bash 4.4+ and GNU tools (coreutils, findutils, sed, procps); `agt-fetch` also
-needs flock (util-linux), pandoc and python3.
+Requirements: bash 4.4+ and GNU coreutils, findutils and sed first in PATH; git, curl, procps
+(ps, pgrep); jq (for the `agt-guard-bash` hook); flock, pandoc and python3 (for `agt-fetch`);
+`~/.local/bin` on PATH (for the `agt` links). Optional: poppler (pdftotext, pdfinfo), shellcheck.
 macOS: `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with Homebrew bash and
-the GNU tools' `gnubin` directories first in PATH (and `~/.local/bin` on it, for the `agt` links).
+the GNU tools' `gnubin` directories ahead of /usr/bin in PATH.
+`bin/agt-doctor` checks all of this and prints the install command (brew, or apt-get) and the
+PATH lines for sh/bash/zsh and fish; exit 1 if a required item is missing.
 
 ## Install, check, uninstall
 
@@ -16,7 +19,12 @@ the GNU tools' `gnubin` directories first in PATH (and `~/.local/bin` on it, for
     ./install.sh                # make the links listed in links.txt (idempotent)
     ./install.sh --check        # report only; exit 1 if any link is missing, wrong or broken
     ./install.sh --uninstall    # remove links that point into this repo (add -n for a dry run)
+    bin/agt-doctor              # check the prerequisites only
 
+- `install.sh` first runs `bin/agt-doctor` (not with `--uninstall`): one `need`, `path` or `want`
+  line per problem, then `fix` lines, or one `ok` line. It only warns and continues: the links
+  need none of these tools, and the exit status is unchanged. `install.sh` itself runs under
+  macOS `/bin/bash` 3.2 with the BSD tools, so a stock Mac gets the report.
 - A real file or directory already at a link path is moved to
   `${XDG_STATE_HOME:-~/.local/state}/agent-config/backup/<YYYYmmdd-HHMMSS>/<path under ~>`,
   then linked. Nothing real is ever deleted. `--uninstall` does not restore backups; it prints
@@ -86,6 +94,7 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-run`       | run with timeout, capped/truncated, secret-redacted output; exit code kept      |
 | `agt-kill`      | TERM a process tree, then KILL; never kills its own ancestors                   |
 | `agt-git-state` | repo root, main checkout, branch, upstream, dirty counts, worktrees, `private/` |
+| `agt-doctor`    | check prerequisites (bash 4.4+, GNU tools first in PATH, jq, ...); print fixes  |
 | `agt-fetch`     | save a web page or PDF as markdown in `./sources`: url/date header, indexed     |
 | `agt-ws`        | `init` a research workspace (folders, AGENTS.md rules) or show its `status`     |
 
@@ -119,6 +128,7 @@ WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project w
 
 `tests/run-tests.sh` runs shellcheck and all `tests/test-*.sh` (`test-install.sh` uses a
 temporary `$HOME`; `test-fetch.sh` uses a local HTTP server and is skipped without pandoc).
-CI (`.github/workflows/test.yml`) runs them on Ubuntu and macOS for pushes to main, pull requests
-and weekly. In the Ubuntu job `AGT_TEST_REQUIRE_SELFMATCH=1` makes test-pwait.sh fail, instead of
+CI (`.github/workflows/test.yml`) runs them on Ubuntu and macOS for pushes to main and
+`feature/**`, pull requests and weekly, after `bin/agt-doctor` (a missing required tool fails the
+job there). In the Ubuntu job `AGT_TEST_REQUIRE_SELFMATCH=1` makes test-pwait.sh fail, instead of
 skip, the naive `while pgrep -f` regression test.
