@@ -1,3 +1,4 @@
+<!-- edited 2026-12-14T22:06-05:00 claude-opus-5-5 -->
 # agent-config
 
 Vendor-neutral configuration and helper scripts for coding agents, kept under git and installed into
@@ -97,6 +98,7 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-doctor`    | check prerequisites (bash 4.4+, GNU tools first in PATH, jq, ...); print fixes  |
 | `agt-fetch`     | save a web page or PDF as markdown in `./sources`: url/date header, indexed     |
 | `agt-ws`        | `init` a research workspace (folders, AGENTS.md rules) or show its `status`     |
+| `agt-stamp`     | add or update the edit stamp (time, model ID) atop a prose markdown file        |
 
 - Bash scripts needing only the tools under Requirements (git, curl for some); they work from
   any shell or agent. `agt-fetch` also needs flock, pandoc and python3 (pdftotext for PDF text).
@@ -109,6 +111,9 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
   is still best.
 - `agt-run` masks `NAME=value` when NAME contains TOKEN, SECRET, KEY, PASS, AUTH, COOKIE or
   CREDENTIAL, and literal values (6+ chars) of such environment variables. Best-effort only.
+- Edit stamps: `shared/AGENTS.md` (Markdown) has agents that finish editing a prose markdown file
+  put `<!-- edited 2026-12-14T21:45-05:00 claude-opus-5-5 -->` at its top (newest first, one per
+  day and model, at most 10; not for changelogs, logs, data or fetched sources). `agt-stamp` writes it.
 
 `hooks/agt-guard-bash` denies Bash commands with a `while`/`until` loop using `pgrep -f PAT` or
 `ps ... | grep PAT`, and points to `agt-pwait`. It allows `pgrep -x`, bracket patterns
