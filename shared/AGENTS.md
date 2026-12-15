@@ -1,4 +1,4 @@
-<!-- edited 2026-12-14T22:06-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-14T23:23-05:00 claude-opus-5-5 -->
 ## Communication Style
 - **Direct and factual:** State the technical facts immediately. Eliminate conversational filler, hook sentences, dramatic contrast (e.g., "It's not X, it's Y"), and rhetorical transitions (e.g., "Here's the thing," "What is distinctive is").
 - **Substance over style:** Write to explain mechanics, trade-offs, and implementation details clearly, not to sound impressive or persuasive. Avoid buzzwords, marketing phrasing, and high-level summaries meant for soundbites.
@@ -35,7 +35,8 @@
 
 - Run `agt` for a list of user-level helpers (`agt-X -h` for usage). Prefer them to hand-rolled loops:
   waiting on processes/ports/files/logs, killing process trees, timeout + capped + secret-redacted output, git state,
-  saving a web page as markdown with its url and date (`agt-fetch`), research workspaces (`agt-ws`).
+  saving a web page as markdown with its url and date (`agt-fetch`), research workspaces (`agt-ws`),
+  setting up a repository's `private/` folder (`agt-private`).
 - Never wait with `while pgrep -f X`/`ps | grep X`: it matches its own shell and never ends. Process you started:
   native background execution. Otherwise `agt-pwait`. Orchestrators: pass this line on to subagents that wait on processes.
 
@@ -45,7 +46,7 @@
 The aim is to minimize token burn and keep both the main session and subagent contexts bounded.
 
 ### 1. Worktree State & `HANDOFF.md` Protocol
-- **Single State File (`HANDOFF.md`):** For any multi-step task or worktree, maintain a single `HANDOFF.md` file in the root of that worktree (git-ignored or excluded from final merge commits unless requested). Keep `AGENTS.md` / `CLAUDE.md` strictly for static project rules; keep `HANDOFF.md` strictly for dynamic task state.
+- **Single State File (`HANDOFF.md`):** For any multi-step task or worktree, maintain a single `HANDOFF.md` file in the root of that worktree (excluded via `.git/info/exclude`, never committed). Keep `AGENTS.md` / `CLAUDE.md` strictly for static project rules; keep `HANDOFF.md` strictly for dynamic task state.
 - **Strict Length Cap (~150 lines):** Never treat `HANDOFF.md` as an append-only diary. On every update, rewrite `HANDOFF.md` in place—pruning completed details—so it stays under **150 lines** and contains only:
   1. `## Goal & Current Phase` (1–3 lines)
   2. `## Completed & Verified` (concise bullet list + test status)
@@ -65,3 +66,5 @@ Instruct every worker subagent to obey the following stop conditions so no singl
 - **Local-Only Scratch & Docs:** If a `private/` directory exists at the repository (or main checkout) root, treat it as the default location for local plans, architecture notes, analysis reports, and archives. Never `git add` or force-commit files inside `private/` or root `HANDOFF.md` to the public repository.
 - **Startup Check:** When starting work in a repository that contains `private/README.md` or `private/AGENTS.md` (or `private/CLAUDE.md`), read whichever exist before exploring the codebase: the README is the index (layout, active plans), and `private/AGENTS.md` (or `private/CLAUDE.md`) holds the project's rules for agents.
 - **Worktrees:** If working inside a `git worktree` where `private/` is absent, check the main repository checkout's `private/` directory (or symlink it) rather than duplicating notes.
+- **Exclude Only:** `private/`, `HANDOFF.md` and `ORCHESTRATOR_HANDOFF.md` are listed only in `.git/info/exclude` (`/private`, `/HANDOFF.md`, `/ORCHESTRATOR_HANDOFF.md`), never in a tracked file such as `.gitignore`. To set this up in a repository, run `agt-private init` in its main checkout.
+- **Local Commits Only:** `private/` is its own git repository. Commit what you write there to that repository; never push it, and never add a remote unless the owner asks.
