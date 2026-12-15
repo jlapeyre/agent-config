@@ -2,14 +2,16 @@
 
 Tracked on branch `feature/macos` so it travels between machines (`HANDOFF.md`,
 `ORCHESTRATOR_HANDOFF.md` and `private/` are gitignored and do not). Read this first on either
-machine. Delete it, or fold it into README/CHANGELOG, before the final merge to main.
+machine. Kept after the merge (owner: keep work docs); to be archived under the work-files
+scheme (`private/todo.md` topic 5).
 
 ## Goal & Current Phase
 
 Make the `agt` process helpers (`agt-ps`, `agt-pwait`, `agt-kill`, `lib/agt-proc.sh`) and their tests
 work on macOS with one code path for both OSes (portable `ps`, no `uname` branches). Then merge
-`feature/macos` into main with `--no-ff` and release 0.3.1 (VERSION, CHANGELOG entry, tag).
-Phase: port steps 1-5 done and green on the Mac (Port record below); Linux CI pending.
+`feature/macos` into main with `--no-ff`. No release ceremony (owner, 2026-12-14: no VERSION
+bump, CHANGELOG entry or tag). Phase: port steps 1-5 green on the Mac; CI now has a macOS job;
+Linux and macOS CI dispatched on `feature/macos` (the repo is public, so macOS runners are free).
 
 ## Mac setup
 
@@ -117,16 +119,16 @@ Notes (macOS verified; Linux side unverified):
 2. Owner decisions, defaults in brackets: snapshot speed-up (note 2) [after 0.3.1]; `-x`
    differences (note 4) in the `-x` help text and README [yes]; README macOS PATH notes and drop
    "(not yet tested)" [yes, at merge].
-3. Done: CHANGELOG 0.3.1, VERSION 0.3.1, delete this doc, `git merge --no-ff feature/macos` into
-   main, tag v0.3.1. Push main and the tag only with the owner's OK.
+3. Done: `git merge --no-ff feature/macos` into main when both CI jobs are green, push main
+   (owner OK, 2026-12-14). No VERSION, CHANGELOG or tag. Keep this doc.
 
 ## Open Questions
 
 1. PID reuse: no start-time guard exists (the lib reads only ppid, state, cmdline, comm), so the
    port loses nothing. If wanted: `ps -o lstart= -p PID` exists on both, but its text differs by
    OS and locale; compare it only as an opaque string.
-2. macOS CI: the earlier decision is no macOS CI (macOS minutes count 10x on a private repo).
-   Still right? Decide before the merge to main.
+2. macOS CI: decided. The repo is public, so macOS runners are free; `test.yml` has a macOS
+   job. The Linux job sets `AGT_TEST_REQUIRE_SELFMATCH=1` (naive-loop test must run, not skip).
 
 ## Working rules
 
@@ -147,4 +149,4 @@ Mac they do not, so follow them from here.
   lines), commit, and push `feature/macos` (with OK) so the other machine can pull it.
 - Never wait with `while pgrep -f X` or `ps | grep X` loops: use native background execution or
   `agt-pwait` (on the Mac, the checkout's `bin/agt-pwait` until it is installed).
-- Before the final merge to main, delete this doc or fold it into README/CHANGELOG.
+- Keep this doc after the merge; it gets archived with the other work docs (todo topic 5).
