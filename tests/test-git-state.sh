@@ -49,9 +49,18 @@ check "worktree with a private symlink" 0 2 agt-git-state
 expect "main's private/ still reported" "private:   $d/repo/private"
 expect "symlink not ignored: warning" "WARNING:   $d/wt/private is not ignored by git"
 absent "main's private/ is ignored: no warning for it" "WARNING:   $d/repo/private"
+absent "a symlink is not listed as a worktree's own private/" "a worktree's"
 echo /private >> "$d/repo/.git/info/exclude"
 check "/private in info/exclude" 0 2 agt-git-state
 absent "symlink ignored in the worktree too: no warning" "WARNING"
+# an agent in a worktree writes the worktree's own private/; it is listed to be moved
+rm private; mkdir -p private/topic; echo state > private/topic/HANDOFF.md
+check "worktree with its own private/" 0 2 agt-git-state
+expect "worktree's private/ listed" "private:   $d/wt/private  (a worktree's: move into $d/repo/private before removing it)"
+absent "worktree's private/ ignored: no warning" "WARNING"
+cd ../repo || exit 1
+check "main checkout lists the worktree's private/" 0 2 agt-git-state
+expect "listed from main" "private:   $d/wt/private  (a worktree's"
 cd /tmp || exit 1
 check "not a repo -> 1" 1 2 agt-git-state
 t_done

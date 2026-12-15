@@ -11,9 +11,10 @@ its root; the main checkout, and whether this is a linked worktree; the branch; 
 upstream, with ahead/behind counts; counts of staged, modified, untracked and conflicted
 files; any merge, rebase, cherry-pick or revert in progress; the last commit; all
 worktrees; and the main checkout's private/ directory (agent work files), if any, naming
-the instruction files in it to read first. Warns if git does not ignore a private entry
-in the main checkout or in this worktree (a "private/" ignore line does not match a
-symlink; "/private" matches both).
+the instruction files in it to read first. Also lists linked worktrees that have their own
+private/ directory (written by agents in that worktree, to be moved into the main
+checkout's), and warns if git does not ignore a private entry in the main checkout or in
+this worktree (a "private/" ignore line does not match a symlink; "/private" matches both).
 
 Options:
   -h, --help  show this help
@@ -64,10 +65,17 @@ if [ -d "$main/private" ]; then
   for f in README.md AGENTS.md CLAUDE.md; do [ -f "$main/private/$f" ] && read_first+=" $f"; done
   echo "private:   $main/private${read_first:+  (read first:$read_first)}"
 else echo "private:   none"; fi
+# a linked worktree's own private/ (not a symlink): its agents' work files, to be moved into
+# the main checkout's before the worktree is removed
+git worktree list --porcelain | sed -n 's/^worktree //p' | while IFS= read -r w; do
+  if [ "$w" != "$main" ] && [ -d "$w/private" ] && [ ! -L "$w/private" ]; then
+    echo "private:   $w/private  (a worktree's: move into $main/private before removing it)"
+  fi
+done
 # a private entry git does not ignore would be committed by git add -A
 dirs=("$main"); [ "$root" = "$main" ] || dirs+=("$root")
 for w in "${dirs[@]}"; do
   [ -e "$w/private" ] || [ -L "$w/private" ] || continue
   git -C "$w" check-ignore -q private 2>/dev/null ||
-    echo "WARNING:   $w/private is not ignored by git: add /private to .gitignore or .git/info/exclude"
+    echo "WARNING:   $w/private is not ignored by git: add /private to .git/info/exclude (or .gitignore)"
 done
