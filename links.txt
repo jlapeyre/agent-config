@@ -5,6 +5,7 @@
 # destination is the link path itself. Blank lines and # comments are ignored.
 
 shared/AGENTS.md          ~/.agents/AGENTS.md
+shared/profiles           ~/.agents/profiles
 claude/CLAUDE.md          ~/.claude/CLAUDE.md
 claude/agents             ~/.claude/agents
 claude/rules              ~/.claude/rules
