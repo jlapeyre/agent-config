@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T18:03-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T18:07-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -243,9 +243,9 @@ redone or contradicted, and the files that record them must stay out of the publ
 `agt-private init` sets up `private/` at the top of a repository's main checkout. It adds
 `/private`, `/HANDOFF.md` and `/ORCHESTRATOR_HANDOFF.md` to `.git/info/exclude` (never to a tracked
 file), runs `git init` in `private/` without a remote (agents commit there and never push), and
-creates the folders and files under Work folders where missing. It never overwrites a file, edits a
-tracked file or commits, and it refuses in a linked worktree. The rules are in `shared/AGENTS.md`
-(Private Project Workspace).
+creates the six folders and the files at the top listed under Work folders where missing. It never
+overwrites a file, edits a tracked file or commits, and it refuses in a linked worktree. The rules
+are in `shared/AGENTS.md` (Private Project Workspace).
 
 An agent in a linked worktree may not know where its checkout's notes are: `agt-git-state` prints
 the checkout, worktree and branch, and names the files in the main `private/` to read first.
@@ -278,7 +278,7 @@ decide by default, ask only above a stated bar, and apply a default while a ques
 - `cache/`: costly intermediate results (not tracked); `cache/README.md` says how each was made.
 - `archive/`: finished work, moved whole with `git mv`; nothing is deleted.
 - Files at the top: `README.md` (the index, read first), `AGENTS.md` (rules for agents),
-  `decisions.md` (choices agents made alone), `questions.md` (the question ledger), `.gitignore`.
+  `decisions.md` (choices made without asking), `questions.md` (the question ledger), `.gitignore`.
 
 A research workspace, made by `agt-ws init DIR` in `DIR`:
 
