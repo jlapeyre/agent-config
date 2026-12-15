@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T15:08-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T15:26-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -90,7 +90,7 @@ rule in `claude/CLAUDE.md` asks for (no Haiku, no Sonnet):
     "env": {
       "CLAUDE_CODE_SUBAGENT_MODEL": "opus",
       "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-opus-5-5",
-      "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "1"}
+      "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2"}
 
 - `availableModels`: only Opus and Fable, for `--model`, `/model`, the `model` setting, `model:`
   in agent and skill files, the Agent tool's `model` argument and the advisor. A blocked subagent
@@ -100,9 +100,10 @@ rule in `claude/CLAUDE.md` asks for (no Haiku, no Sonnet):
   still wins. Do not set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`: it overrides the agent files.
 - `ANTHROPIC_DEFAULT_HAIKU_MODEL`: the `haiku` alias and background calls (session titles, the
   `web-fetch` agent). It takes a full model ID: update it when Opus changes.
-- `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1`: the main session spawns subagents; subagents cannot.
-  So only the main session can start `plan-keeper` and `deep-worker`, and a skill that fans out
-  subagents does not do so inside a worker.
+- `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`: subagent layers allowed below the main session
+  (default 3). A subagent of the main session can start its own, such as `plan-keeper`,
+  `deep-worker` or a reviewer; those cannot start more. A skill that fans out subagents works in
+  the main session and in its subagents, not below.
 
 Check: `claude -p --model sonnet --output-format json 'Reply OK' | jq '.modelUsage | keys'`
 should list only `claude-opus-5-5`.
