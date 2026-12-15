@@ -1,4 +1,4 @@
-<!-- edited 2026-12-14T22:11-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
 Vendor-neutral configuration and helper scripts for coding agents, kept under git and installed into
@@ -98,6 +98,7 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-doctor`    | check prerequisites (bash 4.4+, GNU tools first in PATH, jq, ...); print fixes  |
 | `agt-fetch`     | save a web page or PDF as markdown in `./sources`: url/date header, indexed     |
 | `agt-ws`        | `init` a research workspace (folders, AGENTS.md rules) or show its `status`     |
+| `agt-private`   | `init` a repo's local-only `private/` folder: exclude lines, own git repo       |
 | `agt-stamp`     | add or update the edit stamp (time, model ID) atop a prose markdown file        |
 
 - Bash scripts needing only the tools under Requirements (git, curl for some); they work from
@@ -129,6 +130,14 @@ it (`@AGENTS.md`) for Claude Code. Existing files are never changed. `agt-ws sta
 sizes and the saved sources nothing mentions. The `hooks/agt-log-web` PostToolUse hook appends each
 WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project with
 `sources/index.tsv`, which `agt-ws init` and `agt-fetch` create); elsewhere it does nothing.
+
+Agent work files: `agt-private init` sets up `private/` at the top of a repository's main
+checkout. It adds `/private`, `/HANDOFF.md` and `/ORCHESTRATOR_HANDOFF.md` to
+`.git/info/exclude` (never to a tracked file), runs `git init` in `private/` without a remote
+(agents commit there and never push), makes `briefs/`, `agent-reports/`, `plainenglish/`,
+`sources/`, `cache/` and `archive/`, and writes `README.md`, `AGENTS.md`, `.gitignore` and
+`decisions.md` where missing. It never overwrites a file, edits a tracked file or commits, and it
+refuses in a linked worktree. The rules are in `shared/AGENTS.md` (Private Project Workspace).
 
 ## Tests
 
