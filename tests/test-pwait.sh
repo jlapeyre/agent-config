@@ -11,6 +11,9 @@ trap cleanup EXIT
 if [ "$(bash -c 'pgrep -f zz_anc_probe >/dev/null && echo y')" = y ]; then
   check "regression: naive pgrep -f loop self-matches (stuck until timeout)" 124 8 \
     timeout 3 bash -c 'while pgrep -f zz_absent_naive; do sleep 1; done'
+elif [ -n "${AGT_TEST_REQUIRE_SELFMATCH:-}" ]; then # set in Linux CI: there the test must run
+  T_FAIL=$((T_FAIL+1))
+  echo "FAIL regression: naive pgrep -f loop: probe found no self-match, AGT_TEST_REQUIRE_SELFMATCH set"
 else
   echo "skip regression: naive pgrep -f loop (this pgrep never matches its own ancestors)"
 fi
