@@ -119,10 +119,12 @@ Agent work files: `shared/AGENTS.md` (Private Project Workspace) has agents keep
 handoffs, subagent briefs and reports, plain-English documents for the owner, downloads
 (`private/sources/`, saved with `agt-fetch -d`) and costly intermediate results
 (`private/cache/`) in `private/` at the root of a repository's main checkout: one folder per
-topic, indexed in `private/README.md`, finished topics moved to `private/archive/`. Git must
-ignore it: `/private` in `.gitignore`, or in `.git/info/exclude` for a repository you do not
-own (a `private/` line does not match a symlink). `agt-git-state` prints where it is and warns
-when git does not ignore it.
+topic, indexed in `private/README.md`, finished topics moved to `private/archive/`. Agents in a
+linked worktree write the worktree's own `private/`, which the orchestrator moves into the main
+checkout's before the worktree goes. Git must ignore it: agents add `/private` to
+`.git/info/exclude` (never committed); this repository's `.gitignore` has `/private` (a
+`private/` line does not match a symlink). `agt-git-state` prints where it is, lists worktrees
+with their own `private/`, and warns when git does not ignore it.
 
 ## Tests
 
