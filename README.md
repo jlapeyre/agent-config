@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T18:01-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T18:03-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -112,7 +112,7 @@ lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
   - Shell helpers: `agt` instead of hand-written loops.
   - Delegation: a long session fills its context and loses its work when it ends. Subagents stop
     at checkpoints and leave `HANDOFF.md`, a short state file, for the next. Nothing counts tokens.
-  - `private/`: work files in one place, kept out of the public repository.
+  - `private/`: work files in one place, kept out of the public repository (see Work folders).
   - Questions: when to ask the owner, and where the question goes.
 - `claude/CLAUDE.md`: imports those rules, then Claude Code's: the main session only delegates;
   a rule says which model does which work; the settings under Models block the models it forbids.
@@ -194,8 +194,7 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 | `agt-stamp`     | add or update the edit stamp (time, model ID) atop a prose markdown file        |
 | `agt-questions` | questions for the owner: `add` to a repo's ledger, `list` counts, `lint` format |
 
-- Bash scripts needing only the tools under Requirements (git, curl for some); they work from
-  any shell or agent. `agt-fetch` also needs flock, pandoc and python3 (pdftotext for PDF text).
+- Bash scripts that work from any shell or agent; the tools they need are under Requirements.
 - Exit codes: 0 ok, 1 condition false or failed, 2 usage, 124 timeout (`agt-run` keeps the
   command's code; 137 if the command ignored TERM and was killed 10 s later). A usage error
   prints the synopsis and `Try 'agt-X --help'` on stderr. `agt-pwait`, `agt-until`, `agt-run`
@@ -231,11 +230,11 @@ such environment variables.
 WebFetch hands an agent a summary of a page, and the agent cites the summary as if it were the page.
 `agt-ws init DIR` sets up a research workspace (folders under Work folders) and an `AGENTS.md`
 telling the agent to save every source it relies on with `agt-fetch` (the page itself, not a
-WebFetch summary) and to record claims in `notes/findings.md`. Existing files are never changed.
-`agt-ws status` shows sizes and the saved sources nothing mentions. The `hooks/agt-log-web`
-PostToolUse hook appends each WebFetch/WebSearch call to `sources/fetch-log.jsonl` when the
-project or working directory has `sources/index.tsv` (`agt-ws init` and `agt-fetch` create it);
-elsewhere it does nothing.
+WebFetch summary) and to record claims in `notes/findings.md`. It never overwrites a file; it only
+adds `work/` to an existing `.gitignore`. `agt-ws status` shows sizes and the saved sources nothing
+mentions. The `hooks/agt-log-web` PostToolUse hook appends each WebFetch/WebSearch call to
+`sources/fetch-log.jsonl` when the project or working directory has `sources/index.tsv`, which
+`agt-ws init` and `agt-fetch` create; elsewhere it does nothing.
 
 ### Work files in a repository
 
@@ -318,9 +317,9 @@ have no `briefs/` or `agent-reports/` yet: their subagents write findings to `no
 
 ## Tests
 
-`tests/run-tests.sh` runs shellcheck and all `tests/test-*.sh` (`test-install.sh` uses a
-temporary `$HOME`; `test-fetch.sh` uses a local HTTP server and is skipped without pandoc).
-CI (`.github/workflows/test.yml`) runs them on Ubuntu and macOS for pushes to main and
-`feature/**`, pull requests and weekly, after `bin/agt-doctor` (a missing required tool fails the
-job there). In the Ubuntu job `AGT_TEST_REQUIRE_SELFMATCH=1` makes test-pwait.sh fail, instead of
-skip, the naive `while pgrep -f` regression test.
+`tests/run-tests.sh` runs shellcheck (when installed) and all `tests/test-*.sh` (`test-install.sh`
+uses a temporary `$HOME`; `test-fetch.sh` uses a local HTTP server and is skipped without pandoc).
+CI (`.github/workflows/test.yml`) runs the tests on Ubuntu and macOS, and shellcheck on Ubuntu,
+for pushes to main and `feature/**`, pull requests, weekly and by hand, after `bin/agt-doctor` (a
+missing required tool fails the job there). In the Ubuntu job `AGT_TEST_REQUIRE_SELFMATCH=1`
+makes test-pwait.sh fail, instead of skip, the naive `while pgrep -f` regression test.
