@@ -19,9 +19,10 @@ main checkout of the git repository that contains DIR (default: the current dire
           where they are missing. Never overwrites a file, never edits a tracked file, and
           never commits: look at the sizes, then make the first commit yourself. Safe to
           run again. Refuses in a linked worktree (worktrees share the main checkout's
-          exclude file; run it there), when private is a symlink or a file, or when git
-          tracks files under private/. Warns when a rule in a tracked file such as
-          .gitignore ignores one of the three names, since that shows in public.
+          exclude file; run it there), inside private/ itself, when private is a symlink
+          or a file, or when git tracks files under private/. Warns when a rule in a
+          tracked file such as .gitignore ignores one of the three names, since that
+          shows in public.
   status, collect
           Not implemented yet.
 
@@ -94,6 +95,11 @@ if [ "$gitdir" != "$common" ]; then
 fi
 [ "$common" = "$top/.git" ] ||
   die "the git directory of $top is $common, not $top/.git (submodule, or a separate git dir); private/ needs a plain checkout"
+# Inside private/ itself, its own repository is found first: set up the outer one, not a nested private/
+if [ "$(basename -- "$top")" = private ] &&
+  [ "$(git -C "$top/.." rev-parse --show-toplevel 2>/dev/null)" = "$(dirname -- "$top")" ]; then
+  die "$top is the private/ repository of $(dirname -- "$top"). Run agt-private init there."
+fi
 name=$(basename -- "$top")
 p=$top/private
 

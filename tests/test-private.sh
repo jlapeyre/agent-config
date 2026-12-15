@@ -42,6 +42,12 @@ expect "already set up" "agt-private: already set up: $d/r/private"
 check "exclude file unchanged" 0 1 cmp -s "$(ex r)" "$d/ex.before"
 check "file list unchanged" 0 1 bash -c 'cd "$1" && find . -path ./.git -prune -o -print | sort | cmp -s - "$2"' _ "$P" "$d/files.before"
 check "README.md not overwritten" 0 1 grep -qx "my note" "$P/README.md"
+# run from inside private/, whose own repository git finds first: refused, nothing nested
+cp "$P/.git/info/exclude" "$d/pex.before"
+check "init inside private/ -> 1" 1 5 bash -c 'cd "$1/briefs" && agt-private init' _ "$P"
+expect "points to the outer repo" "Run agt-private init there"
+check "no private/private" 0 1 test ! -e "$P/private"
+check "private/'s exclude file unchanged" 0 1 cmp -s "$P/.git/info/exclude" "$d/pex.before"
 
 # DIR defaults to .; from a subfolder, private/ goes at the top
 mkrepo sub; mkdir "$d/sub/a"
