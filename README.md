@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T17:52-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T18:01-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -229,13 +229,13 @@ such environment variables.
 ### Web sources and research workspaces
 
 WebFetch hands an agent a summary of a page, and the agent cites the summary as if it were the page.
-`agt-ws init DIR` makes `sources/`, `notes/`, `work/` and an `AGENTS.md` telling the agent to save
-every source it relies on with `agt-fetch` (the page itself, not a WebFetch summary) and to record
-claims in `notes/findings.md`, plus a `CLAUDE.md` that imports it (`@AGENTS.md`) for Claude Code.
-Existing files are never changed. `agt-ws status` shows sizes and the saved sources nothing
-mentions. The `hooks/agt-log-web` PostToolUse hook appends each WebFetch/WebSearch call to
-`sources/fetch-log.jsonl` in a workspace (a project with `sources/index.tsv`, which `agt-ws init`
-and `agt-fetch` create); elsewhere it does nothing.
+`agt-ws init DIR` sets up a research workspace (folders under Work folders) and an `AGENTS.md`
+telling the agent to save every source it relies on with `agt-fetch` (the page itself, not a
+WebFetch summary) and to record claims in `notes/findings.md`. Existing files are never changed.
+`agt-ws status` shows sizes and the saved sources nothing mentions. The `hooks/agt-log-web`
+PostToolUse hook appends each WebFetch/WebSearch call to `sources/fetch-log.jsonl` when the
+project or working directory has `sources/index.tsv` (`agt-ws init` and `agt-fetch` create it);
+elsewhere it does nothing.
 
 ### Work files in a repository
 
@@ -243,11 +243,10 @@ A new session starts with no memory of the last: plans and half-done work that n
 redone or contradicted, and the files that record them must stay out of the public history.
 `agt-private init` sets up `private/` at the top of a repository's main checkout. It adds
 `/private`, `/HANDOFF.md` and `/ORCHESTRATOR_HANDOFF.md` to `.git/info/exclude` (never to a tracked
-file), runs `git init` in `private/` without a remote (agents commit there and never push), makes
-`briefs/`, `agent-reports/`, `plainenglish/`, `sources/`, `cache/` and `archive/`, and writes
-`README.md`, `AGENTS.md`, `.gitignore`, `decisions.md` and `questions.md` where missing. It never
-overwrites a file, edits a tracked file or commits, and it refuses in a linked worktree. The rules
-are in `shared/AGENTS.md` (Private Project Workspace).
+file), runs `git init` in `private/` without a remote (agents commit there and never push), and
+creates the folders and files under Work folders where missing. It never overwrites a file, edits a
+tracked file or commits, and it refuses in a linked worktree. The rules are in `shared/AGENTS.md`
+(Private Project Workspace).
 
 An agent in a linked worktree may not know where its checkout's notes are: `agt-git-state` prints
 the checkout, worktree and branch, and names the files in the main `private/` to read first.
@@ -267,6 +266,55 @@ context pointers, why the owner is needed, options, default) to the repository's
 blocking entries and the age of the oldest open one; `agt-questions lint` checks the format. An
 entry is closed by hand. The rules in `shared/AGENTS.md` (Questions for the owner) have agents
 decide by default, ask only above a stated bar, and apply a default while a question is open.
+
+## Work folders
+
+`private/`, made by `agt-private init` at the top of a repository's main checkout:
+
+- `briefs/`: what each subagent was told, word for word, one file per run (`<date>-<slug>.md`).
+- `agent-reports/`: each subagent's full findings, under the same file name as its brief.
+- `plainenglish/`: documents written for the owner rather than for other agents.
+- `sources/`: web pages saved with `agt-fetch -d private/sources`, listed in `index.tsv`, and
+  cloned repositories in `sources/repos/` (not tracked).
+- `cache/`: costly intermediate results (not tracked); `cache/README.md` says how each was made.
+- `archive/`: finished work, moved whole with `git mv`; nothing is deleted.
+- Files at the top: `README.md` (the index, read first), `AGENTS.md` (rules for agents),
+  `decisions.md` (choices agents made alone), `questions.md` (the question ledger), `.gitignore`.
+
+A research workspace, made by `agt-ws init DIR` in `DIR`:
+
+- `sources/`: web pages saved with `agt-fetch`, listed in `index.tsv`; the `agt-log-web` hook
+  logs WebFetch and WebSearch calls in `fetch-log.jsonl`.
+- `notes/`: `findings.md` (each claim, its excerpt and source file); subagents' full findings.
+- `work/`: scratch files, listed in `.gitignore`; they may be deleted when the report is done.
+- Files at the top: `AGENTS.md` (the workspace rules), `CLAUDE.md` (imports it for Claude Code),
+  `.gitignore`, and the report the agent writes.
+
+### Why these folders
+
+Agents write plans, reports, briefs, notes for the owner, downloads and intermediate results
+wherever is at hand: the repository root, a `docs/` folder, a temporary directory, or nowhere.
+The next session cannot find them, so it downloads and analyses again, or contradicts a decision
+it never saw. With the same folder names in every repository, a new agent knows where to look;
+`private/README.md` is the index it reads first.
+
+The files hold local paths, unfinished ideas and questions for the owner, so `private/` is listed
+in `.git/info/exclude`, where not even the ignore rule shows in public. Its own git repository,
+with no remote, gives the files history. `HANDOFF.md` and `ORCHESTRATOR_HANDOFF.md`, the state of
+the current task, are excluded the same way at the top of the checkout or worktree.
+
+Each name says what the folder holds, and each kind of document has one place, so a search for
+`briefs/` finds the same kind of file in every repository. A brief and its report share a file
+name, so a surprising result can be traced to its instructions. `plainenglish/` keeps documents
+for the owner apart from the terse files agents write for each other. A `cache/` entry was costly
+and is kept; `work/` is scratch, and `private/` has none: throwaway files go in the session's
+temporary directory. Nothing is deleted: disk space is cheap, redoing work is not.
+
+`sources/` has the same name and job in both layouts: `agt-fetch` saves a page there once and
+lists it in `index.tsv`, and the agent cites the saved copy. Two differences: in a repository,
+pass `-d private/sources` (the default is `./sources`), and the `agt-log-web` hook does not log
+there: it looks for `sources/index.tsv` in the project or working directory. Research workspaces
+have no `briefs/` or `agent-reports/` yet: their subagents write findings to `notes/`.
 
 ## Tests
 
