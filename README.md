@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T17:23-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T17:43-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -10,6 +10,31 @@ points to them yet.
 
 Supports Linux and macOS.
 
+## Problems this repository addresses
+
+| Problem                                         | Addressed by              | Checked by          |
+|-------------------------------------------------|---------------------------|---------------------|
+| Agent configuration is scattered and untracked  | `links.txt`, `install.sh` | script              |
+| One set of rules should serve any agent product | `shared/AGENTS.md`        | one agent so far    |
+| The helpers need tools a stock Mac lacks        | `agt-doctor`, CI          | script, CI          |
+| Agents pad prose, write shorthand, pop up files | Style, Opening files      | rule text, partly   |
+| Git history should show themes and single steps | Git                       | rule text           |
+| Small repositories need a lighter git workflow  | Git                       | not yet             |
+| Long sessions fill the context and burn tokens  | Delegation                | rule text           |
+| Work is lost between sessions or made public    | `HANDOFF.md`, `private/`  | script, rule text   |
+| Rules cannot stop a wrong model or check a plan | `claude/agents/`, Models  | settings, rule text |
+| Facts for some file types would load everywhere | `claude/rules/`           | Claude Code         |
+| Wait loops never end; kills can hit the agent   | Processes                 | hook, tests         |
+| Commands hang, flood context or print secrets   | `agt-run`                 | tests               |
+| Agents cite a summary of a page, not the page   | `agt-fetch`, `agt-ws`     | hook, rule text     |
+| An agent does not know its worktree and branch  | `agt-git-state`           | tests               |
+| Documents do not show their edit time and model | `agt-stamp`               | tests               |
+| Agents ask more than the owner can answer       | `agt-questions`           | rule text, tests    |
+
+Each part states its problem in full where it is described. Checked by: *script*, *hook*,
+*settings*, *CI* and *Claude Code* act on their own; *tests*: a tested helper, which works only
+when an agent runs it; *rule text*: an instruction that nothing checks.
+
 ## Requirements
 
 - Required: bash 4.4+ and GNU coreutils, findutils and sed first in PATH; git, curl, procps
@@ -19,8 +44,9 @@ Supports Linux and macOS.
 - macOS: `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with Homebrew bash and
   the GNU tools' `gnubin` directories ahead of /usr/bin in PATH.
 
-`bin/agt-doctor` checks all of this and prints the install command (brew, or apt-get) and the
-PATH lines for sh/bash/zsh and fish; exit 1 if a required item is missing.
+A stock Mac has bash 3.2 and the BSD tools, which the helpers cannot use. `bin/agt-doctor`
+checks all of this and prints the install command (brew, or apt-get) and the PATH lines for
+sh/bash/zsh and fish; exit 1 if a required item is missing.
 
 Start Claude Code from a shell that has this PATH: hooks and the commands Claude Code runs inherit
 it, and `agt-guard-bash` allows every command when it cannot find `jq`.
@@ -59,6 +85,30 @@ it, and `agt-guard-bash` allows every command when it cannot find `jq`.
     links.txt              install manifest
     install.sh             installer
     CHANGELOG.md, VERSION  last release, 0.3.0 (agt -V prints it); no releases are made now
+
+### What each part is for
+
+- `shared/AGENTS.md`: rules for any agent, loaded in every session; one group per problem.
+  - Style: no filler. Shorthand in writing for the owner has no rule yet, only `plainenglish/`.
+  - Opening files: a file opened in an editor or viewer takes the owner's focus.
+  - Git: a merge commit per theme over small commits, so history reads at two levels. Not
+    addressed yet: a small repository needs less.
+  - Markdown: tables that read as text; edit stamps.
+  - Shell helpers: `agt` instead of hand-written loops.
+  - Delegation: a long session fills its context and loses its work when it ends. Subagents stop
+    at checkpoints and leave `HANDOFF.md`, a short state file, for the next. Nothing counts tokens.
+  - `private/`: work files in one place, kept out of the public repository.
+  - Questions: when to ask the owner, and where the question goes.
+- `claude/CLAUDE.md`: imports those rules, then Claude Code's: the main session only delegates;
+  a rule says which model does which work, and the settings under Models enforce it.
+- `claude/agents/`: a main session that reads no files cannot check the work against the plan.
+  `plan-keeper` plans, gates each merge and audits; `deep-worker` takes a twice-failed problem.
+- `claude/rules/`: facts for a few file types (here Julia), loaded only for a matching file.
+- `hooks/`: an agent can ignore a rule, not a hook (see Processes, Web sources).
+- `bin/`, `lib/`: the `agt` helpers; each group below opens with its problem.
+- `tests/`, `.github/workflows/`: the helpers must behave the same on Linux and macOS.
+- `links.txt`, `install.sh`: the files stay under git, not loose in `$HOME`; the installer links
+  each into place and backs up what it replaces; `--check` finds a missing or wrong link.
 
 `links.txt` has one `<repo-relative source>  <destination>` per line (`#` comments and blank
 lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
