@@ -1,4 +1,4 @@
-<!-- edited 2026-12-14T22:06-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-14T22:08-05:00 claude-opus-5-5 -->
 # agent-config
 
 Vendor-neutral configuration and helper scripts for coding agents, kept under git and installed into
@@ -112,8 +112,9 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 - `agt-run` masks `NAME=value` when NAME contains TOKEN, SECRET, KEY, PASS, AUTH, COOKIE or
   CREDENTIAL, and literal values (6+ chars) of such environment variables. Best-effort only.
 - Edit stamps: `shared/AGENTS.md` (Markdown) has agents that finish editing a prose markdown file
-  put `<!-- edited 2026-12-14T21:45-05:00 claude-opus-5-5 -->` at its top (newest first, one per
-  day and model, at most 10; not for changelogs, logs, data or fetched sources). `agt-stamp` writes it.
+  put `<!-- edited 2026-12-14T21:45-05:00 claude-opus-5-5 -->` at its top: newest first; the newest
+  is updated instead when it has today's date and the same model; at most 10. Not for changelogs,
+  logs, data or fetched sources. `agt-stamp` writes it.
 
 `hooks/agt-guard-bash` denies Bash commands with a `while`/`until` loop using `pgrep -f PAT` or
 `ps ... | grep PAT`, and points to `agt-pwait`. It allows `pgrep -x`, bracket patterns
