@@ -36,7 +36,7 @@
 The aim is to minimize token burn and keep both the main session and subagent contexts bounded.
 
 ### 1. Task State & `HANDOFF.md` Protocol
-- **Single State File (`HANDOFF.md`):** For any multi-step task, maintain a single `HANDOFF.md` per topic at `private/<topic>/HANDOFF.md` in the main checkout (see Private Project Workspace), not at a worktree root: a worktree and its ignored files are removed after merge. From a worktree, write it by absolute path. Agents working in parallel get a topic folder each, so no two share a `HANDOFF.md`. Keep `AGENTS.md` / `CLAUDE.md` strictly for static project rules; keep `HANDOFF.md` strictly for dynamic task state.
+- **Single State File (`HANDOFF.md`):** For any multi-step task, maintain a single `HANDOFF.md` per topic at `private/<topic>/HANDOFF.md` (see Private Project Workspace): in the main checkout or, for an agent in a linked worktree, in that worktree's own `private/`, which the orchestrator moves into the main checkout before the worktree is merged or removed. Never at a worktree root: removing the worktree removes it. Agents working in parallel get a topic folder each, so no two share a `HANDOFF.md`. Keep `AGENTS.md` / `CLAUDE.md` strictly for static project rules; keep `HANDOFF.md` strictly for dynamic task state.
 - **Strict Length Cap (~150 lines):** Never treat `HANDOFF.md` as an append-only diary. On every update, rewrite `HANDOFF.md` in place—pruning completed details—so it stays under **150 lines** and contains only:
   1. `## Goal & Current Phase` (1–3 lines)
   2. `## Completed & Verified` (concise bullet list + test status)
@@ -53,7 +53,7 @@ Instruct every worker subagent to obey the following stop conditions so no singl
 
 ## Private Project Workspace (`private/`)
 
-All agent work files of a repository go in `private/` at the root of its main checkout: plans, reports, handoffs, subagent briefs and reports, documents for the owner, downloaded sources, costly intermediate results. Git ignores it, so it may hold anything, and it outlives sessions and worktrees: read it before redoing work.
+All agent work files of a repository go in `private/` at the root of its main checkout: plans, reports, handoffs, subagent briefs and reports, documents for the owner, downloaded sources, costly intermediate results. Git ignores it, so it may hold anything, and it outlives sessions and worktrees: read it before redoing work. A repository's own `AGENTS.md` or `CLAUDE.md` may name another place; it takes precedence.
 
     private/
       README.md                   index: one line per topic: name, status, date, entry file
@@ -66,16 +66,17 @@ All agent work files of a repository go in `private/` at the root of its main ch
         briefs/NN-ROLE.md         instructions given to a subagent, numbered in order
         agent-reports/NN-ROLE.md  that subagent's full findings, same number
         plainenglish/             documents for the owner
-      sources/                    downloads for all topics: agt-fetch -d <main>/private/sources URL
+      sources/                    downloads for all topics, saved with agt-fetch -d .../private/sources
         repos/                    cloned repositories
       cache/                      costly intermediate results; cache/README.md says how each was made
       archive/<topic>/            finished topics, moved whole
 
-- **Location:** `<main>/private/`, where `<main>` is the main checkout (`agt-git-state` prints it; or `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`). From a worktree, read and write it by absolute path: it is the one place outside the worktree that a worktree agent writes to. Do not symlink it into a worktree: a `private/` ignore line does not match a symlink. Never `git add` or force-add anything in it.
-- **If Missing:** Create it. Unless `git check-ignore -q private` succeeds, add the line `/private` to `.gitignore` in the owner's own repositories, or to `.git/info/exclude` in others (not committed; applies to all worktrees). Then create `private/README.md`.
+- **Location:** `<main>/private/`, where `<main>` is the main checkout (`agt-git-state` prints it; or `dirname "$(git rev-parse --path-format=absolute --git-common-dir)"`). Read it by absolute path from anywhere. Never `git add` or force-add anything in it.
+- **Worktrees:** An agent in a linked worktree does not write outside it: it writes to `private/` inside its worktree (same layout, ignored the same way) and reads both, its worktree's copy of a file being the newer. Before merging the worktree's branch or removing the worktree, the orchestrator, in the main checkout, moves each file to the same path under `<main>/private/`, merging the lines of `README.md`, `decisions.md` and `sources/index.tsv` instead of overwriting them; `agt-git-state` lists worktrees that have a `private/`. Never symlink `private/` into a worktree: a `private/` ignore line does not match a symlink.
+- **If Missing:** In the main checkout, create it. Unless `git check-ignore -q private` succeeds, add the line `/private` to `"$(git rev-parse --git-common-dir)/info/exclude"`: never committed, applies to all worktrees, safe in any repository. Change a tracked `.gitignore` only if the owner asks. Then create `private/README.md`. In a linked worktree, create `private/` only if `git check-ignore -q private` succeeds there; otherwise ask the orchestrator to add the ignore line.
 - **Startup Check:** Before exploring the codebase, read `private/README.md` (the index), `private/AGENTS.md` (or `private/CLAUDE.md`, the project's rules for agents) if present, and your topic's `HANDOFF.md`. Search tools that honor `.gitignore` (ripgrep and tools built on it) skip `private/`: open its files by path, or name it in the search (`rg PATTERN private/`).
 - **Reuse:** Before downloading or recomputing, check `sources/index.tsv`, `sources/repos/` and `cache/README.md`. Save whatever took real time or tokens there or in the topic folder, not in `/tmp` or the session scratchpad. In `cache/README.md`, one line per entry: path, what it is, the command that made it, date.
 - **Plain English:** Write anything addressed to the owner (questions, decisions, summaries, explanations) as its own file in `<topic>/plainenglish/`, in plain language: full sentences, terms explained. Name it after the file it explains, if any, and start it with a link to that file and its date. Never add plain-language sections to an agent-facing file.
-- **Subagents:** The orchestrator saves each brief in `briefs/` and gives the subagent the topic path; the subagent writes its full findings to `agent-reports/` and returns a short summary plus that path.
+- **Subagents:** The orchestrator saves each brief in `briefs/` and gives the subagent the topic path; the subagent writes its full findings to `agent-reports/` (in its worktree's `private/` if it works in one) and returns a short summary plus that path.
 - **Index:** Re-read `README.md` just before editing it (other agents write it too) and change only your topic's line. Files the owner writes stay where the owner put them; edit them only when asked.
 - **Nothing Deleted:** Never delete anything in `private/`. A finished topic moves whole to `archive/<topic>/` and its README line says so. Clean up only when the owner asks.
