@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T12:56-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T15:26-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -41,7 +41,7 @@ PATH lines for sh/bash/zsh and fish; exit 1 if a required item is missing.
     shared/AGENTS.md       vendor-neutral global instructions
     shared/skills/         skills, one link each (none yet)
     claude/CLAUDE.md       imports ~/.agents/AGENTS.md first, then Claude Code-only instructions
-    claude/agents/         Claude Code subagents (deep-worker.md)
+    claude/agents/         Claude Code subagents on Fable (deep-worker.md, plan-keeper.md)
     claude/rules/          path-scoped rules (julia.md: *.jl, Project.toml, Manifest.toml)
     hooks/                 Claude Code hooks: agt-guard-bash, agt-log-web (see below)
     bin/agt*, lib/         agt shell helpers and their shared bash code
@@ -82,6 +82,31 @@ optional (it only matters for `agt-ws` research workspaces).
         {"type": "command", "command": "$HOME/.claude/hooks/agt-guard-bash"}]}],
       "PostToolUse": [{"matcher": "WebFetch|WebSearch", "hooks": [
         {"type": "command", "command": "$HOME/.claude/hooks/agt-log-web"}]}]}
+
+Model settings, also by hand in `~/.claude/settings.json`. They enforce what the Model Tiering
+rule in `claude/CLAUDE.md` asks for (no Haiku, no Sonnet):
+
+    "availableModels": ["opus", "fable"],
+    "env": {
+      "CLAUDE_CODE_SUBAGENT_MODEL": "opus",
+      "ANTHROPIC_DEFAULT_HAIKU_MODEL": "claude-opus-5-5",
+      "CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH": "2"}
+
+- `availableModels`: only Opus and Fable, for `--model`, `/model`, the `model` setting, `model:`
+  in agent and skill files, the Agent tool's `model` argument and the advisor. A blocked subagent
+  model runs on Opus instead, with a warning. Side effect: the auto mode classifier (Sonnet) moves
+  to the session's model.
+- `CLAUDE_CODE_SUBAGENT_MODEL`: the model of a subagent given none; `model: fable` in an agent file
+  still wins. Do not set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`: it overrides the agent files.
+- `ANTHROPIC_DEFAULT_HAIKU_MODEL`: the `haiku` alias and background calls (session titles, the
+  `web-fetch` agent). It takes a full model ID: update it when Opus changes.
+- `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=2`: subagent layers allowed below the main session
+  (default 3). A subagent of the main session can start its own, such as `plan-keeper`,
+  `deep-worker` or a reviewer; those cannot start more. A skill that fans out subagents works in
+  the main session and in its subagents, not below.
+
+Check: `claude -p --model sonnet --output-format json 'Reply OK' | jq '.modelUsage | keys'`
+should list only `claude-opus-5-5`.
 
 ## `agt`: shell helpers for coding agents
 
