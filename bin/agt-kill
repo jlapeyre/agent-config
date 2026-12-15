@@ -59,13 +59,13 @@ fi
 [ ${#roots[@]} -gt 0 ] || agt_misuse "missing PID or -f REGEX"
 
 descendants() { # PID -> PID and all descendants, one per line
-  ps -eo pid=,ppid= | awk -v r="$1" '{par[$1]=$2; ch[$2]=ch[$2]" "$1}
+  ps -A -o pid=,ppid= | awk -v r="$1" '{par[$1]=$2; ch[$2]=ch[$2]" "$1}
     END{n=1; q[1]=r; for(i=1;i<=n;i++){print q[i]; m=split(ch[q[i]],a," "); for(j=1;j<=m;j++) q[++n]=a[j]}}'
 }
 rc=0 targets=()
 for r in "${roots[@]}"; do
   case $r in '' | *[!0-9]*) echo "agt-kill: bad PID '$r'" >&2; rc=1; continue ;; esac
-  if [ ! -d "/proc/$r" ]; then echo "agt-kill: $r not running"; continue; fi
+  if ! agt_exists "$r"; then echo "agt-kill: $r not running"; continue; fi
   case $_AGT_ANC in *" $r "*) echo "agt-kill: refusing $r: ancestor of agt-kill" >&2; rc=1; continue ;; esac
   while read -r d; do
     [ "$d" = "$$" ] && continue
@@ -76,9 +76,8 @@ done
 [ ${#targets[@]} -gt 0 ] || exit $rc
 kill -TERM "${targets[@]}" 2>/dev/null
 deadline=$((SECONDS + grace))
-live() { local t; for t in "${targets[@]}"; do
-  st=$(agt_state_of "$t") || continue
-  case $st in Z | X | x) continue ;; esac; echo "$t"; done; }
+live() { # targets not yet gone (zombies count as gone): one ps call
+  ps -o pid=,stat= -p "$(IFS=,; echo "${targets[*]}")" 2>/dev/null | awk '$2 !~ /^[ZXx]/ { print $1 }'; }
 live_one() { local st; st=$(agt_state_of "$1") || return 0; case $st in Z | X | x) ;; *) echo "$1" ;; esac; }
 while [ -n "$(live)" ] && [ "$SECONDS" -lt "$deadline" ]; do sleep 0.2; done
 surv=$(live)

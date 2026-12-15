@@ -1,21 +1,27 @@
-# Lint and test on GitHub Actions: shellcheck, then the full suite (tests/run-tests.sh).
+# Lint and test on GitHub Actions, on Ubuntu and macOS: shellcheck, then the full suite
+# (tests/run-tests.sh).
 name: test
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'feature/**']   # feature branches: test before the local merge to main
   pull_request:
   schedule:
     - cron: '17 4 * * 1'   # weekly, Monday 04:17 UTC: catches breakage from runner/tool updates
-  workflow_dispatch:         # run by hand from the Actions tab
+  workflow_dispatch:         # run by hand from the Actions tab, or: gh workflow run test.yml --ref BRANCH
 
 permissions:
   contents: read
 
 jobs:
-  test:
+  linux:
+    name: test (ubuntu)
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # procps pgrep matches its own ancestors, so the naive `while pgrep -f` regression test in
+      # test-pwait.sh must run here; this makes its "skip" (a broken probe) a failure.
+      AGT_TEST_REQUIRE_SELFMATCH: 1
     steps:
       - uses: actions/checkout@v7
 
@@ -30,6 +36,37 @@ jobs:
       # (run-tests.sh skips shellcheck when it is not installed).
       - name: shellcheck
         run: shellcheck -x -P SCRIPTDIR install.sh bin/* hooks/* lib/*.sh tests/*.sh
+
+      - name: Tests
+        run: bash tests/run-tests.sh
+
+  macos:
+    name: test (macos)
+    runs-on: macos-latest
+    timeout-minutes: 25
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    steps:
+      - uses: actions/checkout@v7
+
+      # Homebrew bash (macOS /bin/bash is 3.2) and the GNU tools, with their gnubin directories
+      # ahead of /usr/bin, as in the README's macOS setup. shellcheck runs on Linux only.
+      - name: Install tools
+        run: |
+          brew install bash coreutils findutils gnu-sed flock pandoc jq poppler
+          b=$(brew --prefix)
+          printf '%s\n' "$b/bin" "$b/opt/coreutils/libexec/gnubin" \
+            "$b/opt/findutils/libexec/gnubin" "$b/opt/gnu-sed/libexec/gnubin" >> "$GITHUB_PATH"
+
+      # Fail here, not in a confusing test, if PATH does not give bash 5 and the GNU tools.
+      - name: Check PATH
+        run: |
+          command -v bash
+          bash -c '[ "${BASH_VERSINFO[0]}" -ge 5 ]'
+          for t in readlink stat timeout find xargs sed; do
+            printf '%s: ' "$(command -v "$t")"; "$t" --version | sed -n 1p; [ "${PIPESTATUS[0]}" = 0 ]
+          done
 
       - name: Tests
         run: bash tests/run-tests.sh

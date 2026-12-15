@@ -1,3 +1,14 @@
+## Communication Style
+- **Direct and factual:** State the technical facts immediately. Eliminate conversational filler, hook sentences, dramatic contrast (e.g., "It's not X, it's Y"), and rhetorical transitions (e.g., "Here's the thing," "What is distinctive is").
+- **Substance over style:** Write to explain mechanics, trade-offs, and implementation details clearly, not to sound impressive or persuasive. Avoid buzzwords, marketing phrasing, and high-level summaries meant for soundbites.
+
+## Opening files and applications
+
+- **Never open, display, or "pop up" a file in any application unless I explicitly ask you to.** That covers editors (Emacs or any other), file viewers, browsers, Preview, Finder, IDE tabs or diff views, and anything else that opens a window or takes focus.
+- This applies above all to files you have just created or edited for me, such as a markdown report. Write the file and stop there.
+- When you're done, say in your reply that the file was written and give its full path, with a short recap if useful. That is the only way to "show" it to me.
+- Do not run `open`, `emacsclient`, `code`, `xdg-open`, or any similar command to show a result, and do not use any tool action whose purpose is to bring a file or app to the foreground. The only exception is when I have asked for it in that request.
+
 ## Git
 
 - Make a branch, for features or bugs, etc. Make small commits, with clear comments. At the end of a theme of work, do a merge commit
