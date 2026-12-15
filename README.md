@@ -115,6 +115,15 @@ sizes and the saved sources nothing mentions. The `hooks/agt-log-web` PostToolUs
 WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project with
 `sources/index.tsv`, which `agt-ws init` and `agt-fetch` create); elsewhere it does nothing.
 
+Agent work files: `shared/AGENTS.md` (Private Project Workspace) has agents keep plans,
+handoffs, subagent briefs and reports, plain-English documents for the owner, downloads
+(`private/sources/`, saved with `agt-fetch -d`) and costly intermediate results
+(`private/cache/`) in `private/` at the root of a repository's main checkout: one folder per
+topic, indexed in `private/README.md`, finished topics moved to `private/archive/`. Git must
+ignore it: `/private` in `.gitignore`, or in `.git/info/exclude` for a repository you do not
+own (a `private/` line does not match a symlink). `agt-git-state` prints where it is and warns
+when git does not ignore it.
+
 ## Tests
 
 `tests/run-tests.sh` runs shellcheck and all `tests/test-*.sh` (`test-install.sh` uses a
