@@ -6,8 +6,8 @@ Code-specific parts are under `claude/`.
 
 Requirements: the tools are meant for Linux and macOS. Linux: bash 4.4+ and GNU tools (coreutils,
 findutils, sed, procps); `agt-fetch` also needs flock (util-linux), pandoc and python3.
-macOS (not yet tested): `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with
-Homebrew bash and the GNU tools' `gnubin` directories first in PATH.
+macOS: `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with Homebrew bash and
+the GNU tools' `gnubin` directories first in PATH (and `~/.local/bin` on it, for the `agt` links).
 
 ## Install, check, uninstall
 
@@ -118,4 +118,6 @@ WebFetch/WebSearch call to `sources/fetch-log.jsonl` in a workspace (a project w
 
 `tests/run-tests.sh` runs shellcheck and all `tests/test-*.sh` (`test-install.sh` uses a
 temporary `$HOME`; `test-fetch.sh` uses a local HTTP server and is skipped without pandoc).
-CI (`.github/workflows/test.yml`) runs them on Ubuntu for pushes to main, pull requests and weekly.
+CI (`.github/workflows/test.yml`) runs them on Ubuntu and macOS for pushes to main, pull requests
+and weekly. In the Ubuntu job `AGT_TEST_REQUIRE_SELFMATCH=1` makes test-pwait.sh fail, instead of
+skip, the naive `while pgrep -f` regression test.
