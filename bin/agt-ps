@@ -15,7 +15,10 @@ zombies, so its answer is not fooled by the command that asks.
 
 Options:
   -p PID      the process with this ID
-  -x NAME     processes whose name is exactly NAME (as pgrep -x)
+  -x NAME     processes whose name is exactly NAME (as pgrep -x). Linux matches the
+              executable's file name, cut to 15 characters; macOS the base name of
+              argv[0], full length. A script ./build.sh is build.sh on Linux but bash
+              on macOS: use -f for scripts.
   -f REGEX    processes whose full command line matches REGEX (as pgrep -f)
   -h, --help  show this help
 
