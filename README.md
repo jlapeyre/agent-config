@@ -28,6 +28,7 @@ Homebrew bash and the GNU tools' `gnubin` directories first in PATH.
 ## Layout
 
     shared/AGENTS.md       vendor-neutral global instructions
+    shared/profiles/       project profiles small.md, large.md; a repo names one in its AGENTS.md
     shared/skills/         skills, one link each (none yet)
     claude/CLAUDE.md       imports ~/.agents/AGENTS.md (line 1), then Claude Code-only instructions
     claude/agents/         Claude Code subagents (deep-worker.md)
@@ -45,6 +46,7 @@ lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
 | Source                 | Link                             |
 |------------------------|----------------------------------|
 | `shared/AGENTS.md`     | `~/.agents/AGENTS.md`            |
+| `shared/profiles`      | `~/.agents/profiles` (whole dir) |
 | `claude/CLAUDE.md`     | `~/.claude/CLAUDE.md`            |
 | `claude/agents`        | `~/.claude/agents` (whole dir)   |
 | `claude/rules`         | `~/.claude/rules` (whole dir)    |
