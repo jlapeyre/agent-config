@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T17:21-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T17:23-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -49,30 +49,31 @@ it, and `agt-guard-bash` allows every command when it cannot find `jq`.
 ## Layout
 
     shared/AGENTS.md       vendor-neutral global instructions
-    shared/skills/         skills, one link each (none yet)
     claude/CLAUDE.md       imports ~/.agents/AGENTS.md first, then Claude Code-only instructions
     claude/agents/         Claude Code subagents on Fable (deep-worker.md, plan-keeper.md)
     claude/rules/          path-scoped rules (julia.md: *.jl, Project.toml, Manifest.toml)
     hooks/                 Claude Code hooks: agt-guard-bash, agt-log-web (see below)
     bin/agt*, lib/         agt shell helpers and their shared bash code
     tests/                 shellcheck and tests
+    .github/workflows/     CI: test.yml runs the tests on Ubuntu and macOS
     links.txt              install manifest
     install.sh             installer
+    CHANGELOG.md, VERSION  last release, 0.3.0 (agt -V prints it); no releases are made now
 
 `links.txt` has one `<repo-relative source>  <destination>` per line (`#` comments and blank
 lines ignored; a leading `~` is `$HOME`). A source with `*` links each match as
 `<destination>/<basename>`; otherwise the destination is the link path. Current entries:
 
-| Source                 | Link                             |
-|------------------------|----------------------------------|
-| `shared/AGENTS.md`     | `~/.agents/AGENTS.md`            |
-| `claude/CLAUDE.md`     | `~/.claude/CLAUDE.md`            |
-| `claude/agents`        | `~/.claude/agents` (whole dir)   |
-| `claude/rules`         | `~/.claude/rules` (whole dir)    |
-| `hooks/agt-guard-bash` | `~/.claude/hooks/agt-guard-bash` |
-| `hooks/agt-log-web`    | `~/.claude/hooks/agt-log-web`    |
-| `bin/*`                | `~/.local/bin/<name>`            |
-| `shared/skills/*`      | `~/.claude/skills/<name>`        |
+| Source                 | Link                                                                  |
+|------------------------|-----------------------------------------------------------------------|
+| `shared/AGENTS.md`     | `~/.agents/AGENTS.md`                                                 |
+| `claude/CLAUDE.md`     | `~/.claude/CLAUDE.md`                                                 |
+| `claude/agents`        | `~/.claude/agents` (whole dir)                                        |
+| `claude/rules`         | `~/.claude/rules` (whole dir)                                         |
+| `hooks/agt-guard-bash` | `~/.claude/hooks/agt-guard-bash`                                      |
+| `hooks/agt-log-web`    | `~/.claude/hooks/agt-log-web`                                         |
+| `bin/*`                | `~/.local/bin/<name>`                                                 |
+| `shared/skills/*`      | `~/.claude/skills/<name>` (no skills yet: `install.sh` prints `skip`) |
 
 ## Not managed
 
