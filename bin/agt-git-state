@@ -10,8 +10,10 @@ Print a one-screen summary of the git repository that contains the current direc
 its root; the main checkout, and whether this is a linked worktree; the branch; the
 upstream, with ahead/behind counts; counts of staged, modified, untracked and conflicted
 files; any merge, rebase, cherry-pick or revert in progress; the last commit; all
-worktrees; and the main checkout's private/ directory, if any, naming the instruction
-files in it to read first.
+worktrees; and the main checkout's private/ directory (agent work files), if any, naming
+the instruction files in it to read first. Warns if git does not ignore a private entry
+in the main checkout or in this worktree (a "private/" ignore line does not match a
+symlink; "/private" matches both).
 
 Options:
   -h, --help  show this help
@@ -55,10 +57,17 @@ echo "in-progress: ${prog:-none}"
 echo "last:      $(git log -1 --format='%h %s' 2>/dev/null | cut -c1-100)"
 echo "worktrees:"
 git worktree list | sed 's/^/  /'
-# private/ (local-only notes): name the instruction files in it; AGENTS.md is the rules file,
-# CLAUDE.md is also accepted
+# private/ (local-only agent work files): name the instruction files in it; AGENTS.md is the
+# rules file, CLAUDE.md is also accepted
 if [ -d "$main/private" ]; then
   read_first=
   for f in README.md AGENTS.md CLAUDE.md; do [ -f "$main/private/$f" ] && read_first+=" $f"; done
   echo "private:   $main/private${read_first:+  (read first:$read_first)}"
 else echo "private:   none"; fi
+# a private entry git does not ignore would be committed by git add -A
+dirs=("$main"); [ "$root" = "$main" ] || dirs+=("$root")
+for w in "${dirs[@]}"; do
+  [ -e "$w/private" ] || [ -L "$w/private" ] || continue
+  git -C "$w" check-ignore -q private 2>/dev/null ||
+    echo "WARNING:   $w/private is not ignored by git: add /private to .gitignore or .git/info/exclude"
+done
