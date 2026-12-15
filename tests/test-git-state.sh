@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Tests for agt-git-state.
 . "$(dirname -- "$0")/lib.sh"
+# Physical path: git prints those, and on macOS TMPDIR is under the /var -> /private/var link.
 d=$(mktemp -d); trap 'rm -rf "$d"' EXIT
+d=$(cd "$d" && pwd -P) || exit 1
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
 cd "$d" || exit 1
 git init -q -b main repo && cd repo || exit 1
