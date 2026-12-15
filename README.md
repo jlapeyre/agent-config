@@ -1,11 +1,12 @@
 # agent-config
 
 Vendor-neutral configuration and helper scripts for coding agents, kept under git and installed into
-`$HOME` as symlinks, so editing a file in the checkout changes the live configuration. Claude
-Code-specific parts are under `claude/`.
+`$HOME` as symlinks. Claude Code-specific parts are under `claude/`.
 
-Requirements: the tools are meant for Linux and macOS. Linux: bash 4.4+ and GNU tools (coreutils,
-findutils, sed, procps); `agt-fetch` also needs flock (util-linux), pandoc and python3.
+Supports Linux and macOS.
+
+Requirements: Linux: bash 4.4+ and GNU tools (coreutils, findutils, sed, procps); `agt-fetch` also
+needs flock (util-linux), pandoc and python3.
 macOS: `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with Homebrew bash and
 the GNU tools' `gnubin` directories first in PATH (and `~/.local/bin` on it, for the `agt` links).
 
