@@ -1,23 +1,29 @@
-<!-- edited 2026-12-15T17:19-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T17:21-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
 Vendor-neutral configuration and helper scripts for coding agents, kept under git and installed into
-`$HOME` as symlinks. Claude Code-specific parts are under `claude/`.
+`$HOME` as symlinks. The shared rules are in `shared/`; the Claude Code-specific parts are in
+`claude/` and `hooks/`. Only Claude Code is set up so far: `claude/CLAUDE.md` imports the shared
+rules (`shared/AGENTS.md`, linked as `~/.agents/AGENTS.md`), and no other agent's configuration
+points to them yet.
 
 Supports Linux and macOS.
 
 ## Requirements
 
 - Required: bash 4.4+ and GNU coreutils, findutils and sed first in PATH; git, curl, procps
-  (ps, pgrep); jq (for the `agt-guard-bash` hook); flock, pandoc and python3 (for `agt-fetch`);
-  `~/.local/bin` on PATH (for the `agt` links).
+  (ps, pgrep); jq (for the `agt-guard-bash` hook); flock and pandoc (for `agt-fetch`); python3
+  (for `agt-fetch` and the `agt-log-web` hook); `~/.local/bin` on PATH (for the `agt` links).
 - Optional: poppler (pdftotext, pdfinfo), shellcheck.
 - macOS: `brew install bash coreutils findutils gnu-sed flock pandoc jq`, with Homebrew bash and
   the GNU tools' `gnubin` directories ahead of /usr/bin in PATH.
 
 `bin/agt-doctor` checks all of this and prints the install command (brew, or apt-get) and the
 PATH lines for sh/bash/zsh and fish; exit 1 if a required item is missing.
+
+Start Claude Code from a shell that has this PATH: hooks and the commands Claude Code runs inherit
+it, and `agt-guard-bash` allows every command when it cannot find `jq`.
 
 ## Install, check, uninstall
 
