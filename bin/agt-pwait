@@ -16,7 +16,10 @@ process, not only children of the caller.
 
 Options:
   -p PID      wait for the process with this ID
-  -x NAME     wait for all processes whose name is exactly NAME (as pgrep -x)
+  -x NAME     wait for all processes whose name is exactly NAME (as pgrep -x). Linux
+              matches the executable's file name, cut to 15 characters; macOS the base
+              name of argv[0], full length. A script ./build.sh is build.sh on Linux but
+              bash on macOS: use -f for scripts.
   -f REGEX    wait for all processes whose command line matches REGEX (as pgrep -f)
   -t SECS     give up after SECS seconds (default 540, under the Bash tool's 600 s cap)
   -i SECS     poll interval (default 2; fractions allowed)

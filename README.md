@@ -1,4 +1,4 @@
-<!-- edited 2026-12-15T17:17-05:00 claude-opus-5-5 -->
+<!-- edited 2026-12-15T17:19-05:00 claude-opus-5-5 -->
 <!-- edited 2026-12-14T23:25-05:00 claude-opus-5-5 -->
 # agent-config
 
@@ -147,6 +147,10 @@ Run `agt` for the list and `agt-X --help` (or `-h`) for usage; `agt X ...` is th
 - `while pgrep -f X` never ends because it matches its own command line; `agt-ps` and `agt-pwait`
   ignore their own ancestors and descendants. For a process the agent started, `run_in_background`
   is still best.
+- `-x NAME` (`agt-ps`, `agt-pwait`) matches differently by system. Linux compares the
+  executable's file name, cut to 15 characters; macOS compares the base name of argv[0] at full
+  length. A script started as `./build.sh` is `build.sh` on Linux and `bash` on macOS: use `-f`
+  for scripts.
 - `agt-run` masks `NAME=value` when NAME contains TOKEN, SECRET, KEY, PASS, AUTH, COOKIE or
   CREDENTIAL, and literal values (6+ chars) of such environment variables. Best-effort only.
 - Edit stamps: `shared/AGENTS.md` (Markdown) has agents that finish editing a prose markdown file
