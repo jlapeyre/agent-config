@@ -39,6 +39,7 @@ check "agt with no args lists tools" 0 2 agt
 expect "list has agt-fetch" "agt-fetch "
 expect "list has agt-pwait" "agt-pwait "
 expect "list has agt-doctor" "agt-doctor "
+expect "list has agt-stamp" "agt-stamp "
 check "agt -h lists tools and hooks" 0 2 agt -h
 expect "help lists tools" "agt-git-state "
 expect "help names hooks" "agt-guard-bash agt-log-web"
