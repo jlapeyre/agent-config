@@ -9,122 +9,124 @@ machine. Delete it, or fold it into README/CHANGELOG, before the final merge to 
 Make the `agt` process helpers (`agt-ps`, `agt-pwait`, `agt-kill`, `lib/agt-proc.sh`) and their tests
 work on macOS with one code path for both OSes (portable `ps`, no `uname` branches). Then merge
 `feature/macos` into main with `--no-ff` and release 0.3.1 (VERSION, CHANGELOG entry, tag).
-Phase: nothing ported yet; the first run on a Mac is next.
+Phase: port steps 1-5 done and green on the Mac (Port record below); Linux CI pending.
 
 ## Mac setup
 
 1. git (Xcode Command Line Tools: `xcode-select --install`) and Homebrew.
-2. `brew install bash coreutils findutils gnu-sed flock pandoc jq`. Optional: `shellcheck` (lint),
-   `poppler` (PDF checks in test-fetch.sh), `fish` (one test in test-pwait.sh).
-3. PATH, e.g. in `~/.zprofile` (adapt for fish). Two gaps the README does not cover: `~/.local/bin`
-   (where install.sh links `agt*`) is not on PATH by default on macOS, and without Homebrew bash
-   first, `#!/usr/bin/env bash` runs `/bin/bash` 3.2 (`agt-kill` uses `mapfile`, `agt-fetch` uses
-   `${x,,}`: both fail there).
+2. `brew install bash coreutils findutils gnu-sed flock pandoc jq shellcheck`. Optional: `poppler`
+   (PDF checks in test-fetch.sh), `fish` (one test in test-pwait.sh).
+3. PATH, e.g. in `~/.zprofile` (adapt for fish). `~/.local/bin` (where install.sh links `agt*`) is
+   not on PATH by default, and without Homebrew bash first `#!/usr/bin/env bash` runs `/bin/bash`
+   3.2 (`mapfile`, `${x,,}` fail there).
 
        eval "$(/opt/homebrew/bin/brew shellenv)"    # Intel Macs: /usr/local/bin/brew
        b=$(brew --prefix)
        export PATH="$HOME/.local/bin:$b/opt/coreutils/libexec/gnubin:$b/opt/findutils/libexec/gnubin:$b/opt/gnu-sed/libexec/gnubin:$PATH"
 
-   Check in a new shell: `bash --version` is 5.x; `readlink --version` and `stat --version` say GNU.
-   Start Claude Code from such a shell: hooks inherit its PATH, and `agt-guard-bash` silently does
-   nothing without `jq`.
-4. Clone from origin (private GitHub repo), then `git switch feature/macos`.
-5. `bash tests/run-tests.sh`. The tests put the checkout's `bin/` first in PATH, so no install is
-   needed. Record the failures under Completed & Verified.
-6. Install. WARNING: `install.sh` symlinks this checkout into `$HOME`: `~/.claude/CLAUDE.md`,
-   `~/.claude/{agents,rules,hooks/*}`, `~/.agents/AGENTS.md`, `~/.local/bin/agt*` (full list:
-   `links.txt`). Real files at those paths are moved to
-   `~/.local/state/agent-config/backup/<timestamp>/`. So run `./install.sh -n` first and read it.
-   After `./install.sh`, Claude Code's global instructions come from this repo (restart Claude Code
-   to load them), and whatever is checked out in this clone is live: a half-ported
-   `lib/agt-proc.sh` breaks the installed `agt-*` tools. Then `./install.sh --check`. Register the
-   hooks by hand in `~/.claude/settings.json` (snippet in README).
+   Start Claude Code from such a shell: hooks inherit its PATH; `agt-guard-bash` needs `jq`.
+4. `bash tests/run-tests.sh` needs no install: the tests put the checkout's `bin/` first in PATH.
+5. Install (not done on the Mac: its `~/.local/bin/agt*` are an older pre-port copy, 0.2.0).
+   WARNING: `install.sh` symlinks this checkout into `$HOME` (list: `links.txt`), backing up real
+   files under `~/.local/state/agent-config/backup/`. Run `./install.sh -n` first. Whatever is
+   checked out is then live. Register the hooks by hand in `~/.claude/settings.json` (README).
 
 ## Completed & Verified
 
-- main = 154f55a (README: requirements cover Linux and macOS, macOS "not yet tested"), pushed.
-  Tags v0.1.0 to v0.3.0 on origin; v0.3.0 = 2fa6f8c.
-- CI (Ubuntu only, `.github/workflows/test.yml`) is green on 154f55a (run 49375059994). It runs on
-  pushes to main and on PRs, not on feature-branch pushes; to run it on this branch by hand:
-  `gh workflow run test.yml --ref feature/macos`.
-- `feature/macos` = main + this doc. Nothing has run on a Mac yet: the inventory below comes from
-  reading the code on Linux.
+- main = 154f55a, pushed. Tags v0.1.0 to v0.3.0 on origin; v0.3.0 = 2fa6f8c. CI (Ubuntu only,
+  `.github/workflows/test.yml`) green on 154f55a. It runs on pushes to main and on PRs; on this
+  branch by hand: `gh workflow run test.yml --ref feature/macos` (the branch must be on origin).
+- `feature/macos` (not pushed): 5 port commits, one per file, then this doc.
+- Mac before the port: test-pwait.sh 8 failures, test-kill.sh hung, test-git-state.sh 2.
+- Mac after (macOS 26.7 arm64, bash 5.3, BSD `ps`/`pgrep`, gnubin first): shellcheck 0.12.0
+  clean; `tests/run-tests.sh` ALL PASS in 60 s; no leftover test processes.
 
-## Port inventory
+| File              | Pass | Fail | Skipped                                       |
+|-------------------|------|------|-----------------------------------------------|
+| test-fetch.sh     |  121 |    0 | PDF text and title checks (no poppler)        |
+| test-git-state.sh |   17 |    0 |                                               |
+| test-guard.sh     |   41 |    0 |                                               |
+| test-help.sh      |   88 |    0 |                                               |
+| test-install.sh   |  108 |    0 |                                               |
+| test-kill.sh      |   17 |    0 |                                               |
+| test-pwait.sh     |   22 |    0 | naive `while pgrep -f` loop (pgrep probe, n3) |
+| test-run.sh       |   23 |    0 |                                               |
+| test-until.sh     |   17 |    0 |                                               |
+| test-ws.sh        |   76 |    0 |                                               |
 
-Linux-only, must change:
+- Against the pre-port code the strengthened checks fail without hanging: test-kill.sh 8
+  failures in 3 s (6 with the new lib and old agt-kill), test-pwait.sh "returned after 0s".
 
-| Where                     | Now (Linux-only)                          | Portable replacement (procps and BSD ps)      |
-|---------------------------|-------------------------------------------|-----------------------------------------------|
-| lib/agt-proc.sh:12        | `agt_ppid_of`: ppid from /proc/PID/stat   | `ps -o ppid= -p PID`, trimmed; rc 1 if empty  |
-| lib/agt-proc.sh:19        | `agt_state_of`: state from /proc/PID/stat | `ps -o stat= -p PID`, first char (Z = zombie) |
-| lib/agt-proc.sh:46        | `agt_candidates p`: `[ -d /proc/PID ]`    | `ps -p PID -o pid=` (note 1)                  |
-| lib/agt-proc.sh:47        | `pgrep -x NAME`                           | keep (note 3)                                 |
-| lib/agt-proc.sh:48        | `pgrep -f REGEX`                          | keep (note 3)                                 |
-| lib/agt-proc.sh:66        | `agt_cmdline`: /proc/PID/cmdline          | `ps -ww -o args= -p PID`                      |
-| lib/agt-proc.sh:67        | fallback `[comm]` from /proc/PID/stat     | `ps -o comm= -p PID` (Linux kernel threads)   |
-| lib/agt-proc.sh:2-3       | comments describe /proc                   | reword                                        |
-| bin/agt-kill:68           | `[ ! -d /proc/$r ]` -> "not running"      | same existence test as :46 (note 1)           |
-| bin/agt-kill:79-82        | `live`, `live_one` poll `agt_state_of`    | follows :19; cost (note 2)                    |
-| tests/test-kill.sh:12     | child dead: /proc/PID/status State Z      | `ps -o stat= -p PID`: empty or starts with Z  |
-| tests/test-pwait.sh:37    | `ps -o pid=,stat= --ppid PID` (procps)    | `ps -A -o pid=,ppid=,stat=` + awk (note 4)    |
-| tests/test-pwait.sh:9-10  | naive `while pgrep -f` loop expects 124   | needs design (note 3)                         |
-| tests/test-pwait.sh:25-29 | renamed copy of bash, `zz_xname`          | verify: copy runs, comm is zz_xname           |
-| tests/test-pwait.sh:42    | PID 1 (other user) counts alive           | ok with `ps -p`; fails with `kill -0`         |
+## Port record
 
-Already portable: `bin/agt-kill:62` `ps -eo pid=,ppid=` (on macOS `-e` = `-A`); `pgrep -P` in
-`tests/test-kill.sh:9` and `tests/test-pwait.sh:36` (BSD pgrep has `-P`). `setsid` is not used.
-`hooks/agt-guard-bash` needs no change, but must stay bash 3.2-safe: it may run under `/bin/bash`
-when Claude Code's PATH lacks Homebrew bash, and `tests/test-guard.sh:58` runs it with `/bin/bash`.
+| Where                     | Was (Linux-only)                        | Now (procps and BSD ps)                         |
+|---------------------------|-----------------------------------------|-------------------------------------------------|
+| lib/agt-proc.sh:10-12     | (none)                                  | `agt_exists`: `ps -p PID -o pid= 2>/dev/null`   |
+| lib/agt-proc.sh:14-20     | `agt_ppid_of`: /proc/PID/stat           | `ps -o ppid= -p PID`, trimmed; rc 1 if empty    |
+| lib/agt-proc.sh:22-28     | `agt_state_of`: /proc/PID/stat          | `ps -o stat= -p PID`, trimmed, first char       |
+| lib/agt-proc.sh:52        | `agt_candidates p`: `[ -d /proc/PID ]`  | `agt_exists` (note 1)                           |
+| lib/agt-proc.sh:53-54     | `pgrep -x`, `pgrep -f`                  | kept (notes 3, 4)                               |
+| lib/agt-proc.sh:72-73     | /proc/PID/cmdline; `[comm]` from stat   | `ps -ww -o args=`; `[$(ps -o comm=)]` (note 5)  |
+| bin/agt-kill:62           | `ps -eo pid=,ppid=`                     | `ps -A -o pid=,ppid=` (note 5)                  |
+| bin/agt-kill:68           | `[ ! -d /proc/$r ]` -> "not running"    | `agt_exists`                                    |
+| bin/agt-kill:79-80        | `live`: `agt_state_of` per target       | one `ps -o pid=,stat= -p A,B,...` + awk         |
+| tests/test-kill.sh:9-25   | /proc/PID/status; `wait` could hang     | stat empty or Z; "terminated"; kill -9 first    |
+| tests/test-pwait.sh:8-16  | naive loop must time out (124)          | only if a pgrep probe matches its parent (n3)   |
+| tests/test-pwait.sh:25-29 | "waits for a real job" passed in 0 s    | also requires >= 2 s elapsed                    |
+| tests/test-pwait.sh:47-48 | `pgrep -P`, `ps --ppid` (procps only)   | `ps -A -o pid=,ppid=,stat=` + awk (note 6)      |
+| tests/test-git-state.sh:6 | logical `mktemp -d` path (`/var/...`)   | `pwd -P`: git prints `/private/var/...`         |
 
-GNU-only, fine with the gnubin dirs first in PATH (no change): `readlink -f` (every `bin/*`,
-`install.sh:47`, `lib/agt-proc.sh:7`), `timeout -k` (`agt-run:79`; tests), `stat -c` (`agt-until:51,53`,
-`agt-fetch:117`, `test-run.sh:29`), `sha256sum` (`agt-fetch:120`), `date -Iseconds` (`agt-fetch:77`),
-`mv -fT` (`agt-fetch:260`), `find -printf` (`agt-ws:131`, `test-install.sh:19`), `xargs -0r`
-(`agt-ws:141`). Bash 4+: `mapfile` (`agt-kill:51`), `${x,,}` (`agt-fetch:131-132`). The awk scripts
-are POSIX (BSD awk is fine).
+Linux-unverified: lib/agt-proc.sh:11, 16, 24, 72-73; bin/agt-kill:62, 80 (comma-separated `-p`
+list); tests/test-kill.sh:14; tests/test-pwait.sh:11 (probe must print `y`, so the 124 check
+runs), 25-29, 48; tests/test-git-state.sh:6. `pgrep -P` on a live child (test-kill.sh:9) is
+portable. `hooks/agt-guard-bash` (not changed) must stay bash 3.2-safe (`test-guard.sh:58`).
 
-Notes:
+GNU-only, fine with the gnubin dirs first in PATH (no change; grep for them): `readlink -f`,
+`timeout -k`, `stat -c`, `sha256sum`, `date -Iseconds`, `mv -fT`, `find -printf`, `xargs -0r`.
+Bash 4+: `mapfile` (`agt-kill:51`), `${x,,}` (`agt-fetch`). The awk scripts are POSIX.
 
-1. Existence test: `ps -p PID -o pid= >/dev/null`, not `kill -0`. `kill -0` fails with EPERM on
-   other users' processes, and `test-pwait.sh:42` requires PID 1 (root-owned) to count as alive.
-   Put it in one helper (e.g. `agt_exists PID`) for `agt-proc.sh:46` and `agt-kill:68`.
-2. Cost: `$(<"/proc/...")` reads need no fork; each `ps` call is one. `agt_is_ours` walks the
-   parent chain of every candidate, and `agt-pwait`/`agt-kill` poll. Better: one
-   `ps -A -o pid=,ppid=,stat=` snapshot per poll into bash associative arrays, then walk in
-   memory (also one consistent view). One `ps` per lookup is fine as a first step if tests stay fast.
-3. pgrep: BSD pgrep (macOS) by default excludes itself and all its ancestors (`-a` includes them;
-   confirm with `man pgrep` on the Mac); Linux pgrep excludes only itself. `agt_alive` drops
-   ancestors anyway, so the lib is unaffected. But `test-pwait.sh:9-10` (proves a naive
-   `while pgrep -f` loop never ends, expects 124) probably ends at once on macOS and fails.
-   `-x` compares the process name: Linux comm (15 chars), macOS p_comm (16).
-4. Zombie child for `test-pwait.sh:37`:
-   `ps -A -o pid=,ppid=,stat= | awk -v p="$zp" '$2 == p && $3 ~ /^Z/ { print $1 }'`
+Notes (macOS verified; Linux side unverified):
+
+1. Existence: `ps -p PID -o pid= 2>/dev/null` non-empty, not `kill -0` (EPERM on other users'
+   PIDs; `test-pwait.sh` needs PID 1 alive). The `2>/dev/null` is needed: BSD ps prints
+   `process id too large` for PIDs over 99999 (rc 1), and one such PID in a `-p A,B` list
+   empties the whole output. `live` lists only PIDs taken from ps output.
+2. Cost: each `ps` is a fork+exec (2.5 ms on the Mac); /proc reads forked nothing. One
+   `agt_alive` candidate is about 16 calls (40 ms). Later (default: after 0.3.1): one
+   `ps -A -o pid=,ppid=,stat=` snapshot per poll (13 ms for 961 processes) into associative arrays.
+3. Ancestors: BSD pgrep excludes itself and all its ancestors, PID 1 included (`-a` keeps them);
+   procps pgrep excludes only itself. `agt_alive` drops ancestors on both. So macOS `-x`/`-f`
+   never return PID 1 (`launchd`), Linux `agt-ps -x systemd` can; `-p 1` works on both. The naive
+   `while pgrep -f` loop ends at once on macOS: test-pwait.sh probes pgrep and skips it there.
+   The guard hook keeps denying that loop on both OSes (one rule).
+4. `pgrep -x`: Linux matches the kernel comm (file name, 15 chars). macOS matches the basename of
+   argv[0] at full length, not p_comm (a 33-char `exec -a` name matched, its 16-char prefix did
+   not). A script `./build.sh` is `build.sh` on Linux but `bash` on macOS: use `-f`. The
+   `zz_xname` test agrees on both (file name and argv[0] basename are the same).
+5. `ps`: macOS `-o comm=` prints argv[0] with its full path (`/sbin/launchd`), Linux the 15-char
+   comm; the lib uses comm only in the cmdline fallback. BSD `-e` means "show environment" under
+   `COMMAND_MODE=legacy` (`ps -eo` then listed 37 of 961 processes): use `-A`. `--ppid` is
+   procps-only. BSD pads `ppid=` and `stat=` with spaces: trim them.
+6. Zombies: BSD pgrep never lists them, even with `-P` or `-a`. Stat starts with Z on both; macOS
+   args are `<defunct>`. Find them with `ps -A -o pid=,ppid=,stat= | awk`.
 
 ## Next Step
 
-1. On the Mac: setup steps 1-5; record the test results in this doc. Expected failures: the
-   `test-kill.sh` and `test-pwait.sh` checks that touch /proc, `ps --ppid` or the naive loop.
-2. Port `lib/agt-proc.sh` per the inventory (helper `agt_exists`, `ps` for ppid, state and
-   cmdline), then `agt-kill:68`, then the tests. Small commits; `bash tests/run-tests.sh` on the
-   Mac after each.
-3. Check Linux still passes: on Linux pull and run the tests, or
-   `gh workflow run test.yml --ref feature/macos`.
-4. Done: README (drop "not yet tested"; PATH notes if agreed), CHANGELOG 0.3.1, VERSION 0.3.1,
-   delete this doc, `git merge --no-ff feature/macos` into main, tag v0.3.1. Push main and the tag
-   only with the owner's OK.
+1. Linux: push `feature/macos` (owner's OK) and `gh workflow run test.yml --ref feature/macos`,
+   or pull on Linux and `bash tests/run-tests.sh`. Map failures to the Linux-unverified list.
+2. Owner decisions, defaults in brackets: snapshot speed-up (note 2) [after 0.3.1]; `-x`
+   differences (note 4) in the `-x` help text and README [yes]; README macOS PATH notes and drop
+   "(not yet tested)" [yes, at merge].
+3. Done: CHANGELOG 0.3.1, VERSION 0.3.1, delete this doc, `git merge --no-ff feature/macos` into
+   main, tag v0.3.1. Push main and the tag only with the owner's OK.
 
 ## Open Questions
 
-1. PID reuse: no start-time guard exists today (`lib/agt-proc.sh` reads only ppid, state,
-   cmdline and comm), so the `ps` port loses nothing. If one is wanted: `ps -o lstart= -p PID`
-   exists on both, but its text differs by OS and locale; compare it only as an opaque string.
-2. pgrep (note 3): after confirming BSD's ancestor exclusion, skip `test-pwait.sh:9-10` on macOS,
-   or expect the real macOS result there? Keep the guard hook's `while pgrep -f` deny on macOS
-   (harmless, one rule for both OSes)?
-3. macOS CI: the earlier decision is no macOS CI; fix problems reactively. Still right?
-4. README: add the macOS PATH notes (`~/.local/bin`, Homebrew bash first, start Claude Code from
-   that shell) and drop "(not yet tested)" once the tests pass on the Mac?
+1. PID reuse: no start-time guard exists (the lib reads only ppid, state, cmdline, comm), so the
+   port loses nothing. If wanted: `ps -o lstart= -p PID` exists on both, but its text differs by
+   OS and locale; compare it only as an opaque string.
+2. macOS CI: the earlier decision is no macOS CI (macOS minutes count 10x on a private repo).
+   Still right? Decide before the merge to main.
 
 ## Working rules
 
@@ -144,5 +146,5 @@ Mac they do not, so follow them from here.
   The cross-machine record is this file: when stopping work, rewrite it in place (under ~150
   lines), commit, and push `feature/macos` (with OK) so the other machine can pull it.
 - Never wait with `while pgrep -f X` or `ps | grep X` loops: use native background execution or
-  `agt-pwait` (on macOS, only once it is ported).
+  `agt-pwait` (on the Mac, the checkout's `bin/agt-pwait` until it is installed).
 - Before the final merge to main, delete this doc or fold it into README/CHANGELOG.
