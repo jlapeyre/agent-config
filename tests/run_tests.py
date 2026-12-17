@@ -375,7 +375,7 @@ class TestAgtInit(unittest.TestCase):
         run_cmd(["git", "add", "a.txt"], cwd=repo, env=self.git_env)
         run_cmd(["git", "commit", "-qm", "init"], cwd=repo, env=self.git_env)
 
-        # Plain private/ (no nested git by default)
+        # Default private/ initializes embedded local git repo (no remote)
         r = run_cmd([str(BIN / "agt-init"), "private", str(repo)])
         self.assertEqual(r.returncode, 0, r.stderr)
         exclude = (repo / ".git" / "info" / "exclude").read_text(encoding="utf-8")
@@ -383,14 +383,24 @@ class TestAgtInit(unittest.TestCase):
         self.assertIn("/HANDOFF.md", exclude)
         self.assertTrue((repo / "private" / "sources" / "index.tsv").is_file())
         self.assertTrue((repo / "private" / "notes").is_dir())
+        self.assertTrue((repo / "private" / "README.md").is_file())
         self.assertTrue((repo / "private" / "AGENTS.md").is_file())
-        self.assertFalse((repo / "private" / ".git").exists())
-
-        # Re-running with --git adds local git repo without clobbering files
-        r_git = run_cmd([str(BIN / "agt-init"), "private", str(repo), "--git"])
-        self.assertEqual(r_git.returncode, 0, r_git.stderr)
         self.assertTrue((repo / "private" / ".git").is_dir())
         self.assertTrue((repo / "private" / ".gitignore").is_file())
+
+        # Re-running is idempotent and preserves existing edits
+        (repo / "private" / "README.md").write_text("custom\n", encoding="utf-8")
+        r_again = run_cmd([str(BIN / "agt-init"), "private", str(repo)])
+        self.assertEqual(r_again.returncode, 0, r_again.stderr)
+        self.assertEqual((repo / "private" / "README.md").read_text(encoding="utf-8"), "custom\n")
+
+        # --no-git skips git init in a separate repo
+        repo2 = self.tmp / "repo2"
+        repo2.mkdir()
+        run_cmd(["git", "init", "-q", "-b", "main"], cwd=repo2, env=self.git_env)
+        r_nogit = run_cmd([str(BIN / "agt-init"), "private", str(repo2), "--no-git"])
+        self.assertEqual(r_nogit.returncode, 0, r_nogit.stderr)
+        self.assertFalse((repo2 / "private" / ".git").exists())
 
         # Refuses inside private/ itself
         r_in = run_cmd([str(BIN / "agt-init"), "private", str(repo / "private")])
@@ -499,6 +509,7 @@ class TestInstaller(unittest.TestCase):
             (self.fake_home / ".local" / "bin" / "agt-init", ROOT / "bin" / "agt-init"),
             (self.fake_home / ".claude" / "skills" / "research-workspace", ROOT / "shared" / "skills" / "research-workspace"),
             (self.fake_home / ".codex" / "skills" / "private-workspace", ROOT / "shared" / "skills" / "private-workspace"),
+            (self.fake_home / ".codex" / "skills" / "audit-agent-config", ROOT / "shared" / "skills" / "audit-agent-config"),
             (self.fake_home / ".gemini" / "skills" / "julia-env", ROOT / "shared" / "skills" / "julia-env"),
             (self.fake_home / ".gemini" / "config" / "skills" / "julia-env", ROOT / "shared" / "skills" / "julia-env"),
         ]

@@ -1,35 +1,35 @@
 #!/usr/bin/env python3
-# agt: initialize a research folder or an opt-in stealth private/ workspace
-import getopt
+# agt: initialize a research folder or an opt-in stealth private/ git workspace
 import os
 import subprocess
 import sys
 from pathlib import Path
 
 USAGE = """usage: agt-init research [DIR]
-       agt-init private [DIR] [--git]
+       agt-init private [DIR] [--no-git]
 
 Initialize a minimal, uniform workspace layout (sources/ and notes/) without overwriting
-existing files.
+existing files. Safe to re-run (idempotent).
 
   research    Create DIR/sources/ (with empty index.tsv) and DIR/notes/ (with a short
               findings.md template) in DIR (default: current directory).
   private     Set up an opt-in stealth private/ folder at the top of the main checkout of
               the git repository containing DIR (default: current directory). Adds /private
-              and /HANDOFF.md to .git/info/exclude (never to a tracked file), creates
-              private/sources/ (with index.tsv), private/notes/, and private/AGENTS.md with
-              the stealth rule. Refuses in a linked worktree, inside private/ itself, or if
-              git tracks files under private/. Warns if a tracked file ignores private.
-              Pass --git to run `git init` inside private/ (no remote, local commits only).
+              and /HANDOFF.md to .git/info/exclude (never to a tracked file), initializes
+              private/ as its own local git repository with no remote (pass --no-git to
+              skip git init), and creates private/sources/ (with index.tsv), private/notes/,
+              private/README.md, private/AGENTS.md, and private/.gitignore where missing.
+              Refuses in a linked worktree, inside private/ itself, or if git tracks files
+              under private/. Warns if a tracked file ignores private.
 
 Options:
-  --git       with `private`: initialize private/ as its own local git repository
+  --no-git    with `private`: do not run `git init` inside private/
   -h, --help  show this help
 
 Examples:
   agt-init research ~/research/compiler-terms
   agt-init private
-  agt-init private ~/git/myrepo --git
+  agt-init private ~/git/myrepo --no-git
 
 Exit status: 0 ok, 1 refused or failed, 2 usage error.
 """
@@ -40,18 +40,32 @@ Keep supporting excerpts, source file references, and material left out of the m
 so a fresh session after `/clear` can answer deep follow-up questions without re-fetching.
 """
 
-PRIVATE_AGENTS_BASE = """# Local Private Workspace
+PRIVATE_README = """# private/
 
-- This folder is excluded via `.git/info/exclude` (never a tracked file). Never mention
-  `private/` or its contents in public commits, code, comments, documentation, or `.gitignore`.
-- Save downloaded web pages and PDFs in `private/sources/` using `agt-fetch -d private/sources URL`,
-  and clone reference repositories into `private/sources/repos/`.
-- Keep plans, supporting notes, and analysis drafts in `private/notes/`.
-- Write prose and questions for the owner in plain, self-contained English.
+Local notes, plans, and sources for this repository. Excluded via `.git/info/exclude`
+(never mentioned in public commits, code, comments, documentation, or `.gitignore`).
+Add project-specific folders here (e.g., `plans/`, `decisions/`, `reports/`, `archive/`)
+only as the project needs them.
+
+- `AGENTS.md`: local agent rules for this repository.
+- `sources/`: saved web pages/PDFs (`agt-fetch -d private/sources URL`) and cloned reference repos (`sources/repos/`).
+- `notes/`: supporting notes, design briefs, and working drafts.
 """
 
-PRIVATE_AGENTS_GIT = """- This folder is its own local git repository: commit work here locally; never push and never
-  add a remote unless the owner asks.
+PRIVATE_AGENTS_BASE = """# Local Private Workspace
+
+- **Strict stealth:** This folder is excluded via `.git/info/exclude` (never a tracked file).
+  Never mention `private/` or its contents in public commits, code, comments, documentation,
+  or `.gitignore`. State technical decisions directly, not where they were discussed.
+- **Sources & notes:** Save downloaded web pages and PDFs in `private/sources/` with
+  `agt-fetch -d private/sources URL`, clone reference repos into `private/sources/repos/`,
+  and keep notes or drafts in `private/notes/` (add other folders only as needed).
+- **Plain English:** Write reports and owner questions in plain, self-contained English.
+"""
+
+PRIVATE_AGENTS_GIT = """- **Local git only:** `private/` is its own git repository with no remote. Commit finished
+  files locally with explicit pathspecs (`git -C private commit -m ... -- <files>`); never
+  push and never add a remote unless the owner asks.
 """
 
 PRIVATE_GITIGNORE = """# Untracked: large clones and OS metadata
@@ -62,7 +76,7 @@ sources/repos/
 
 def misuse(msg: str) -> int:
     print(f"agt-init: {msg}", file=sys.stderr)
-    print("usage: agt-init research [DIR] | private [DIR] [--git]", file=sys.stderr)
+    print("usage: agt-init research [DIR] | private [DIR] [--no-git]", file=sys.stderr)
     print("Try 'agt-init --help' for more information.", file=sys.stderr)
     return 2
 
@@ -182,7 +196,7 @@ def init_private(target: Path, with_git: bool) -> int:
 
     rc_ig, _ = git_out(top, "check-ignore", "-q", "--no-index", "--", "private/x")
     if rc_ig != 0:
-        print(f"agt-init: git still does not ignore private/; aborted", file=sys.stderr)
+        print("agt-init: git still does not ignore private/; aborted", file=sys.stderr)
         return 1
 
     for probe in ("private/x", "HANDOFF.md"):
@@ -199,6 +213,7 @@ def init_private(target: Path, with_git: bool) -> int:
     (pdir / "sources").mkdir(parents=True, exist_ok=True)
     (pdir / "notes").mkdir(parents=True, exist_ok=True)
     seed_file(pdir / "sources" / "index.tsv", "")
+    seed_file(pdir / "README.md", PRIVATE_README)
     agents_text = PRIVATE_AGENTS_BASE + (PRIVATE_AGENTS_GIT if with_git else "")
     seed_file(pdir / "AGENTS.md", agents_text)
 
@@ -227,13 +242,17 @@ def main(argv: list[str]) -> int:
         return misuse(f"unknown command '{cmd}'")
 
     rest = argv[1:]
-    with_git = False
+    with_git = True
     pos_args: list[str] = []
     for a in rest:
         if a in ("-h", "--help"):
             sys.stdout.write(USAGE)
             return 0
-        if a == "--git":
+        if a == "--no-git":
+            if cmd != "private":
+                return misuse("--no-git is only valid with `private`")
+            with_git = False
+        elif a == "--git":
             if cmd != "private":
                 return misuse("--git is only valid with `private`")
             with_git = True

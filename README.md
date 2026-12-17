@@ -1,4 +1,4 @@
-<!-- edited 2026-12-17T01:18-05:00 gemini-4-neon -->
+<!-- edited 2026-12-17T09:36-05:00 gemini-4-neon -->
 # agent-config
 
 Shared configuration, on-demand skills, and portable Python 3 helpers for coding agents across **Anthropic (Claude Code)**, **OpenAI (Codex CLI)**, and **Google (Gemini CLI & Antigravity)**, installed into `$HOME` via symlinks.
@@ -27,7 +27,7 @@ Works on stock Linux and stock macOS with no Homebrew GNU-tool requirements.
 
 ```text
 shared/AGENTS.md       universal rules (<= 50 lines), linked to all three vendors
-shared/skills/         on-demand skills (research-workspace, private-workspace, julia-env)
+shared/skills/         on-demand skills (research-workspace, private-workspace, julia-env, audit-agent-config)
 claude/CLAUDE.md       imports ~/.agents/AGENTS.md + brief Claude Code notes
 claude/rules/          path-scoped Claude Code rules (julia.md)
 hooks/agt-guard-bash   Claude Code PreToolUse hook blocking self-matching wait loops
@@ -96,7 +96,7 @@ Run `agt` for a summary and `agt-X --help` for full usage (`agt X ...` dispatche
 | `agt-fetch` | Save a web page or PDF as markdown in `./sources/` with metadata header and `index.tsv` (deduplicated, parallel-safe)   |
 | `agt-stamp` | Add or update `<!-- edited YYYY-MM-DDTHH:MM±HH:MM MODEL -->` at the top of a prose markdown file (newest first, max 10) |
 | `agt-pwait` | Wait until matching process (`-p PID`, `-x NAME`, `-f REGEX`) exits; ignores itself, ancestors, and descendants         |
-| `agt-init`  | Initialize a minimal workspace: `agt-init research [DIR]` or `agt-init private [DIR] [--git]`                           |
+| `agt-init`  | Initialize a minimal workspace: `agt-init research [DIR]` or `agt-init private [DIR] [--no-git]`                        |
 
 `hooks/agt-guard-bash` denies `while`/`until` Bash loops using `pgrep -f` or `ps | grep` (which match their own shell and hang) and directs the agent to `agt-pwait` or native background tasks. Bypass with `AGT_GUARD=off` or `# agt-guard: allow`; fails open on malformed JSON or errors.
 
@@ -107,7 +107,7 @@ Both research folders and opt-in stealth repository workspaces share the same tw
 - `sources/`: primary web pages/PDFs saved with `agt-fetch` (indexed in `sources/index.tsv`), plus cloned reference repositories under `sources/repos/` (never `/tmp`).
 - `notes/`: supporting excerpts (`findings.md`), plans, and cut material so a fresh session after `/clear` can answer deep follow-up questions without re-fetching.
 
-Run `agt-init research [DIR]` for a standalone research folder, or `agt-init private [DIR]` in a git repository's main checkout when local work must stay invisible to the public repository (adds `/private` and `/HANDOFF.md` to `.git/info/exclude`, never to a tracked file; pass `--git` if you want local commit history inside `private/`). Full working guidelines live in `shared/skills/research-workspace/SKILL.md` and `shared/skills/private-workspace/SKILL.md`.
+Run `agt-init research [DIR]` for a standalone research folder, or `agt-init private [DIR]` in a git repository's main checkout when local work must stay invisible to the public repository (adds `/private` and `/HANDOFF.md` to `.git/info/exclude`, never to a tracked file, and initializes `private/` as its own local git repository with no remote; pass `--no-git` to skip `git init`). Projects can add extra subfolders inside `private/` (such as `plans/`, `decisions/`, `reports/`, `archive/`, or a project-local `justfile`) as needed. Full guidelines live in `shared/skills/research-workspace/SKILL.md` and `shared/skills/private-workspace/SKILL.md`; use the `audit-agent-config` skill periodically to check for symlink drift or rule accretion.
 
 ## Tests
 
