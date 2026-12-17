@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+# agt: initialize a research folder or an opt-in stealth private/ git workspace
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+USAGE = """usage: agt-init research [DIR]
+       agt-init private [DIR] [--no-git]
+
+Initialize a minimal, uniform workspace layout (sources/ and notes/) without overwriting
+existing files. Safe to re-run (idempotent).
+
+  research    Create DIR/sources/ (with empty index.tsv) and DIR/notes/ (with a short
+              findings.md template) in DIR (default: current directory).
+  private     Set up an opt-in stealth private/ folder at the top of the main checkout of
+              the git repository containing DIR (default: current directory). Adds /private
+              and /HANDOFF.md to .git/info/exclude (never to a tracked file), initializes
+              private/ as its own local git repository with no remote (pass --no-git to
+              skip git init), and creates private/sources/ (with index.tsv), private/notes/,
+              private/README.md, private/AGENTS.md, and private/.gitignore where missing.
+              Refuses in a linked worktree, inside private/ itself, or if git tracks files
+              under private/. Warns if a tracked file ignores private.
+
+Options:
+  --no-git    with `private`: do not run `git init` inside private/
+  -h, --help  show this help
+
+Examples:
+  agt-init research ~/research/compiler-terms
+  agt-init private
+  agt-init private ~/git/myrepo --no-git
+
+Exit status: 0 ok, 1 refused or failed, 2 usage error.
+"""
+
+FINDINGS_TEMPLATE = """# Findings
+
+Keep supporting excerpts, source file references, and material left out of the main report
+so a fresh session after `/clear` can answer deep follow-up questions without re-fetching.
+"""
+
+PRIVATE_README = """# private/
+
+Local notes, plans, and sources for this repository. Excluded via `.git/info/exclude`
+(never mentioned in public commits, code, comments, documentation, or `.gitignore`).
+Add project-specific folders here (e.g., `plans/`, `decisions/`, `reports/`, `archive/`)
+only as the project needs them.
+
+- `AGENTS.md`: local agent rules for this repository.
+- `sources/`: saved web pages/PDFs (`agt-fetch -d private/sources URL`) and cloned reference repos (`sources/repos/`).
+- `notes/`: supporting notes, design briefs, and working drafts.
+"""
+
+PRIVATE_AGENTS_BASE = """# Local Private Workspace
+
+- **Strict stealth:** This folder is excluded via `.git/info/exclude` (never a tracked file).
+  Never mention `private/` or its contents in public commits, code, comments, documentation,
+  or `.gitignore`. State technical decisions directly, not where they were discussed.
+- **Sources & notes:** Save downloaded web pages and PDFs in `private/sources/` with
+  `agt-fetch -d private/sources URL`, clone reference repos into `private/sources/repos/`,
+  and keep notes or drafts in `private/notes/` (add other folders only as needed).
+- **Plain English:** Write reports and owner questions in plain, self-contained English.
+"""
+
+PRIVATE_AGENTS_GIT = """- **Local git only:** `private/` is its own git repository with no remote. Commit finished
+  files locally with explicit pathspecs (`git -C private commit -m ... -- <files>`); never
+  push and never add a remote unless the owner asks.
+"""
+
+PRIVATE_GITIGNORE = """# Untracked: large clones and OS metadata
+sources/repos/
+.DS_Store
+"""
+
+
+def misuse(msg: str) -> int:
+    print(f"agt-init: {msg}", file=sys.stderr)
+    print("usage: agt-init research [DIR] | private [DIR] [--no-git]", file=sys.stderr)
+    print("Try 'agt-init --help' for more information.", file=sys.stderr)
+    return 2
+
+
+def git_out(cwd: Path, *args: str) -> tuple[int, str]:
+    res = subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return res.returncode, res.stdout.strip()
+
+
+def seed_file(path: Path, content: str) -> bool:
+    if path.exists():
+        return False
+    path.write_text(content, encoding="utf-8")
+    return True
+
+
+def init_research(target: Path) -> int:
+    try:
+        (target / "sources").mkdir(parents=True, exist_ok=True)
+        (target / "notes").mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"agt-init: cannot create directories in {target}: {e}", file=sys.stderr)
+        return 1
+
+    created: list[str] = []
+    if seed_file(target / "sources" / "index.tsv", ""):
+        created.append("sources/index.tsv")
+    if seed_file(target / "notes" / "findings.md", FINDINGS_TEMPLATE):
+        created.append("notes/findings.md")
+
+    if created:
+        print(f"agt-init: research workspace ready in {target} (created: {', '.join(created)})")
+    else:
+        print(f"agt-init: research workspace already set up in {target}")
+    return 0
+
+
+def ensure_exclude_lines(exclude_file: Path, names: tuple[str, ...]) -> list[str]:
+    exclude_file.parent.mkdir(parents=True, exist_ok=True)
+    existing_raw = exclude_file.read_text(encoding="utf-8", errors="replace") if exclude_file.is_file() else ""
+    existing_norm = {ln.strip().strip("/") for ln in existing_raw.splitlines()}
+    added: list[str] = []
+    out = existing_raw
+    if out and not out.endswith("\n"):
+        out += "\n"
+    for name in names:
+        if name not in existing_norm:
+            out += f"/{name}\n"
+            added.append(f"/{name}")
+    if added:
+        exclude_file.write_text(out, encoding="utf-8")
+    return added
+
+
+def init_private(target: Path, with_git: bool) -> int:
+    if not target.is_dir():
+        print(f"agt-init: no such directory: {target}", file=sys.stderr)
+        return 1
+
+    rc, top_s = git_out(target, "rev-parse", "--show-toplevel")
+    if rc != 0 or not top_s:
+        print(f"agt-init: not inside a git work tree: {target}", file=sys.stderr)
+        return 1
+    top = Path(top_s)
+
+    rc1, gitdir_s = git_out(top, "rev-parse", "--absolute-git-dir")
+    rc2, common_s = git_out(top, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if rc1 != 0 or rc2 != 0:
+        print("agt-init: failed to inspect git directory", file=sys.stderr)
+        return 1
+
+    gitdir = Path(gitdir_s)
+    common = Path(common_s)
+    if gitdir != common:
+        main_checkout = common.parent
+        print(
+            f"agt-init: {top} is a linked worktree; run `agt-init private` in the main checkout: {main_checkout}",
+            file=sys.stderr,
+        )
+        return 1
+    if common != top / ".git":
+        print(
+            f"agt-init: git directory of {top} is {common}, not {top / '.git'}; private/ requires a plain checkout",
+            file=sys.stderr,
+        )
+        return 1
+
+    if top.name == "private":
+        rc_p, outer = git_out(top.parent, "rev-parse", "--show-toplevel")
+        if rc_p == 0 and outer and Path(outer) == top.parent:
+            print(
+                f"agt-init: {top} is the private/ repository of {top.parent}; run agt-init private there",
+                file=sys.stderr,
+            )
+            return 1
+
+    pdir = top / "private"
+    if pdir.is_symlink() or (pdir.exists() and not pdir.is_dir()):
+        print(f"agt-init: {pdir} is a symlink or file, not a directory; nothing changed", file=sys.stderr)
+        return 1
+
+    _, tracked = git_out(top, "ls-files", "--", "private")
+    if tracked:
+        print(f"agt-init: git already tracks files under {pdir}; nothing changed", file=sys.stderr)
+        return 1
+
+    _, ex_s = git_out(top, "rev-parse", "--path-format=absolute", "--git-path", "info/exclude")
+    exclude_file = Path(ex_s)
+    added_ex = ensure_exclude_lines(exclude_file, ("private", "HANDOFF.md"))
+    for entry in added_ex:
+        print(f"agt-init: added {entry} to {exclude_file}")
+
+    rc_ig, _ = git_out(top, "check-ignore", "-q", "--no-index", "--", "private/x")
+    if rc_ig != 0:
+        print("agt-init: git still does not ignore private/; aborted", file=sys.stderr)
+        return 1
+
+    for probe in ("private/x", "HANDOFF.md"):
+        _, verbose = git_out(top, "check-ignore", "-v", "--no-index", "--", probe)
+        if verbose:
+            src_file = verbose.split("\t", 1)[0].split(":", 1)[0]
+            rc_tr, _ = git_out(top, "ls-files", "--error-unmatch", "--", src_file)
+            if rc_tr == 0:
+                print(
+                    f"agt-init: warning: tracked file {src_file} ignores {probe.split('/', 1)[0]} "
+                    f"(visible publicly; .git/info/exclude already covers it)"
+                )
+
+    (pdir / "sources").mkdir(parents=True, exist_ok=True)
+    (pdir / "notes").mkdir(parents=True, exist_ok=True)
+    seed_file(pdir / "sources" / "index.tsv", "")
+    seed_file(pdir / "README.md", PRIVATE_README)
+    agents_text = PRIVATE_AGENTS_BASE + (PRIVATE_AGENTS_GIT if with_git else "")
+    seed_file(pdir / "AGENTS.md", agents_text)
+
+    if with_git:
+        if not (pdir / ".git").exists():
+            rc_i, _ = git_out(pdir, "init", "-q")
+            if rc_i != 0:
+                print(f"agt-init: git init failed in {pdir}", file=sys.stderr)
+                return 1
+            print(f"agt-init: initialized local git repo in {pdir} (no remote)")
+        seed_file(pdir / ".gitignore", PRIVATE_GITIGNORE)
+
+    print(f"agt-init: private workspace ready in {pdir}")
+    return 0
+
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        return misuse("missing command: research or private")
+    if argv[0] in ("-h", "--help"):
+        sys.stdout.write(USAGE)
+        return 0
+
+    cmd = argv[0]
+    if cmd not in ("research", "private"):
+        return misuse(f"unknown command '{cmd}'")
+
+    rest = argv[1:]
+    with_git = True
+    pos_args: list[str] = []
+    for a in rest:
+        if a in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return 0
+        if a == "--no-git":
+            if cmd != "private":
+                return misuse("--no-git is only valid with `private`")
+            with_git = False
+        elif a == "--git":
+            if cmd != "private":
+                return misuse("--git is only valid with `private`")
+            with_git = True
+        elif a.startswith("-"):
+            return misuse(f"unknown option {a}")
+        else:
+            pos_args.append(a)
+
+    if len(pos_args) > 1:
+        return misuse("too many arguments")
+    target = Path(pos_args[0] if pos_args else ".")
+
+    if cmd == "research":
+        return init_research(target)
+    return init_private(target, with_git)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

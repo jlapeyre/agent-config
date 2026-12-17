@@ -1,38 +1,48 @@
-#!/usr/bin/env bash
+#!/usr/bin/env python3
 # agt: save a web page or PDF to ./sources as markdown with a url/date header; indexed, no duplicates
-set -u
-# shellcheck source=../lib/agt-cli.sh
-. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-cli.sh"
-usage() { cat <<'U'
-usage: agt-fetch [-d DIR] [-n NAME] [-m MB] [-t SECS] [-f] [-k] URL
+import datetime
+import fcntl
+import getopt
+import hashlib
+import html as html_mod
+from html.parser import HTMLParser
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+USAGE = """usage: agt-fetch [-d DIR] [-n NAME] [-m MB] [-t SECS] [-f] [-k] URL
 
 Save a web page as markdown, so an agent can read and cite the page itself rather than a
 summary of it. Writes DIR/NAME.md: a header (url, final_url after redirects, fetched time,
-content_type, sha256, title), then the text. HTML is converted with pandoc after scripts,
-styles, navigation, footers and drop-down lists are dropped. A PDF is kept as NAME.pdf with
-its text in NAME.md (pdftotext); a Word file is kept as NAME.docx and converted; UTF-8 text
-(markdown, JSON, ...) is copied as is; other binary files are kept as NAME.EXT. The
-Content-Type is not trusted alone: a PDF is recognized by its first bytes, a Word file by
-its first bytes and a .docx URL or Word type, HTML and UTF-8 text by the content. Each save
-adds a row to DIR/index.tsv. A URL already in the index, or a download whose content is
-already saved, is not saved again: the existing file's path is printed instead. A number is
-added to NAME if a file it would write exists. Parallel runs may share a DIR.
+content_type, sha256, title), then the text. HTML is converted with pandoc if installed
+(else a built-in HTML-to-markdown parser) after scripts, styles, navigation, footers and
+drop-down lists are dropped. A PDF is kept as NAME.pdf with its text in NAME.md when
+pdftotext is installed; a Word file is kept as NAME.docx and converted when pandoc is
+installed; UTF-8 text (markdown, JSON, ...) is copied as is; other binary files are kept
+as NAME.EXT. Each save adds a row to DIR/index.tsv. A URL already in the index, or a
+download whose content is already saved, is not saved again: the existing file's path is
+printed instead. Parallel runs may share a DIR.
 
 Options:
   -d DIR      where to save (default ./sources)
   -n NAME     file name stem (default: from the URL's host and path)
   -m MB       refuse downloads larger than MB megabytes (default 20, at least 1)
-  -t SECS     download timeout (default 60, at least 1)
+  -t SECS     download timeout in seconds (default 60, at least 1)
   -f          fetch and save again even if already saved; overwrites the file saved from
               this URL, or NAME.md with -n
   -k          also keep the raw HTML as NAME.raw.html
   -h, --help  show this help
 
 Output: the path of the .md file on stdout; a one-line summary on stderr, plus a WARNING
-when the page has little text or mentions a login, bot check or paywall: read the file
-before relying on it then.
+when the page has little text or mentions a login, bot check or paywall.
 
-Needs curl, pandoc, python3 and flock; pdftotext and pdfinfo (poppler) for PDF text and title.
+Needs python3 and curl. Optional: pandoc (richer HTML/docx conversion), pdftotext and
+pdfinfo (PDF text and title).
 
 Examples:
   agt-fetch https://example.org/article.html
@@ -40,239 +50,538 @@ Examples:
 
 Exit status: 0 saved or already saved; 1 download, conversion or write failed, or too large;
 2 usage error.
-U
-}
-dir=./sources name='' maxmb=20 tmo=60 force=0 keep=0
-while getopts ':d:n:m:t:fkh-:' o; do case $o in
-  d) dir=$OPTARG ;;
-  n) name=$OPTARG ;;
-  m) maxmb=$OPTARG ;;
-  t) tmo=$OPTARG ;;
-  f) force=1 ;;
-  k) keep=1 ;;
-  h) usage; exit 0 ;;
-  *) agt_other_opt "$o" ;;
-esac; done
-shift $((OPTIND - 1))
-[ $# -ge 1 ] || agt_misuse "missing URL"
-[ $# -eq 1 ] || agt_misuse "one URL at a time"
-url=$1
-case $url in http://* | https://*) ;; *) agt_misuse "not an http(s) URL: $url" ;; esac
-agt_need_pos -m "$maxmb"; agt_need_pos -t "$tmo"   # at least 1: curl takes 0 as "no limit"
-case $name in */*) agt_misuse "-n NAME must not contain '/'" ;; esac
-for c in curl pandoc python3 flock; do
-  command -v "$c" >/dev/null || { echo "agt-fetch: $c is required" >&2; exit 1; }
-done
+"""
 
-# DIR/index.tsv: a header line, then one row per save (fetched, file, sha256, url, title), oldest
-# first. Rows are added only while holding a lock on the index (fd 9), so parallel runs are safe.
-mkdir -p -- "$dir" || exit 1
-index=$dir/index.tsv sha=''
-lookup() { # COLUMN VALUE -> file name in the last index row with VALUE in COLUMN (or nothing)
-  [ -s "$index" ] || return 0
-  # the value goes through the environment: awk -v would turn \ sequences into other characters
-  AGT_V=$2 awk -F'\t' -v c="$1" 'NR > 1 && $c == ENVIRON["AGT_V"] { f = $2 } END { print f }' "$index"
-}
-add_row() { # FILE TITLE: add a row for this fetch to the index (the lock must be held)
-  printf '%s\t%s\t%s\t%s\t%s\n' "$(date -Iseconds)" "$1" "$sha" "$url" "$2" >&9 ||
-    { echo "agt-fetch: could not write $index" >&2; exit 1; }
-}
-# If this URL, or this content (once downloaded and sha is set), is already saved: print the
-# saved file and exit 0. -f skips this.
-exit_if_saved() {
-  [ "$force" = 0 ] || return 0
-  local f
-  f=$(lookup 4 "$url")
-  if [ -n "$f" ] && [ -e "$dir/$f" ]; then
-    echo "$dir/$f"; echo "agt-fetch: already saved $url (use -f to refetch)" >&2; exit 0
-  fi
-  [ -n "$sha" ] || return 0
-  f=$(lookup 3 "$sha")
-  if [ -n "$f" ] && [ -e "$dir/$f" ]; then   # record the URL, keep the old file
-    add_row "$f" "(same content as $f)"
-    echo "$dir/$f"; echo "agt-fetch: identical content already saved as $f" >&2; exit 0
-  fi
-}
-exit_if_saved   # the URL only, before downloading
+UA = (
+    "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/131.0 Safari/537.36"
+)
+DROP_TAGS = (
+    "script", "style", "noscript", "svg", "template", "nav", "footer", "iframe", "select"
+)
+WALL_RE = re.compile(
+    r"just a moment|enable javascript|verify you are (?:a )?human|captcha|"
+    r"access denied|sign in to continue|subscribe to (?:continue|read)",
+    re.I,
+)
 
-# Work in a hidden directory inside DIR, so finished files are renamed into place in one step.
-# It is removed on exit, also on failure.
-work=$(mktemp -d "$dir/.agt-fetch.XXXXXX") || { echo "agt-fetch: cannot write in $dir" >&2; exit 1; }
-trap 'rm -rf -- "$work"' EXIT
 
-# download to $work/body. -g: [] and {} in the URL are literal, not curl globs.
-maxb=$((maxmb * 1024 * 1024))
-ua='Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36'
-meta=$(curl -sS -g -L --max-redirs 10 --proto =http,https --proto-redir =http,https \
-  --max-time "$tmo" --max-filesize "$maxb" -A "$ua" \
-  -H 'Accept: text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8' \
-  -o "$work/body" -w '%{http_code}\n%{content_type}\n%{url_effective}' -- "$url")
-crc=$?
-if [ "$crc" -ne 0 ]; then
-  [ "$crc" -eq 63 ] && echo "agt-fetch: larger than ${maxmb} MB, not saved (raise with -m)" >&2
-  echo "agt-fetch: download failed (curl exit $crc): $url" >&2; exit 1
-fi
-{ IFS= read -r code; IFS= read -r ctype; IFS= read -r final; } <<<"$meta"   # ctype may be empty
-case $code in 2??) ;; *) echo "agt-fetch: HTTP $code for $url, not saved" >&2; exit 1 ;; esac
-size=$(stat -c %s -- "$work/body")
-[ "$size" -le "$maxb" ] || { echo "agt-fetch: larger than ${maxmb} MB, not saved" >&2; exit 1; }
-[ "$size" -gt 0 ] || { echo "agt-fetch: empty response from $url" >&2; exit 1; }
-sha=$(sha256sum -- "$work/body" | cut -c1-64)
+def misuse(msg: str) -> int:
+    print(f"agt-fetch: {msg}", file=sys.stderr)
+    print("usage: agt-fetch [-d DIR] [-n NAME] [-m MB] [-t SECS] [-f] [-k] URL", file=sys.stderr)
+    print("Try 'agt-fetch --help' for more information.", file=sys.stderr)
+    return 2
 
-# kind of content: PDF and Word files by their first bytes (whatever the Content-Type says),
-# then the Content-Type, then the content itself: HTML tags, or UTF-8 text without NUL bytes
-looks_html() { head -c 4096 -- "$1" | LC_ALL=C grep -qaiE -m1 '<(!doctype html|html|head|body)'; }
-is_text() { python3 -I -c '
-import sys
-data = open(sys.argv[1], "rb").read()
-try: data.decode("utf-8")
-except UnicodeDecodeError: sys.exit(1)
-sys.exit(b"\0" in data)' "$1"; }
-lc=${ctype,,} upath=${url%%[?#]*} fpath=${final%%[?#]*}
-upath=${upath,,} fpath=${fpath,,}
-magic=$(head -c 4 -- "$work/body" | tr -d '\0')
-if [ "$magic" = %PDF ]; then kind=pdf
-elif [ "$magic" = PK$'\003\004' ] && [[ $lc == *wordprocessingml* || $upath == *.docx || $fpath == *.docx ]]
-then kind=docx
-else
-  case $lc in
-    *text/html* | *xhtml*) kind=html ;;
-    text/* | *json* | */xml* | *+xml* | *csv*) kind=text ;;
-    *) if looks_html "$work/body"; then kind=html
-       elif is_text "$work/body"; then kind=text
-       else kind=other; fi ;;
-  esac
-fi
 
-# convert to markdown text in $work/text.md. ext: keep the original as NAME.EXT. note: no text,
-# NAME.md says why and names the original.
-ext='' note='' raw=''
-case $kind in
-  html)
-    python3 -I - "$work/body" "$ctype" "$work/clean.html" "$work/title" <<'PY' || { echo "agt-fetch: could not decode page" >&2; exit 1; }
-import re, sys, html
-raw = open(sys.argv[1], 'rb').read()
-m = re.search(r'charset=["\']?([\w-]+)', sys.argv[2], re.I) or \
-    re.search(rb'<meta[^>]+charset=["\']?([\w-]+)', raw[:8192], re.I)
-cs = m.group(1) if m else 'utf-8'
-cs = cs.decode() if isinstance(cs, bytes) else cs
-try: text = raw.decode(cs, errors='replace')
-except LookupError: text = raw.decode('utf-8', errors='replace')
-t = re.search(r'<title[^>]*>(.*?)</title>', text, re.I | re.S)
-title = ' '.join(html.unescape(t.group(1)).split()) if t else ''
-# not <form>: some sites (ASP.NET) wrap the whole page in one. pandoc drops the form controls,
-# except the options of a <select>, dropped here.
-for tag in ('script', 'style', 'noscript', 'svg', 'template', 'nav', 'footer', 'iframe', 'select'):
-    text = re.sub(r'<%s\b.*?</%s\s*>' % (tag, tag), ' ', text, flags=re.I | re.S)
-open(sys.argv[3], 'w', encoding='utf-8').write(text)
-open(sys.argv[4], 'w', encoding='utf-8').write(title)
-PY
-    pandoc -f html -t gfm-raw_html --wrap=none -o "$work/text.md" "$work/clean.html" 2>"$work/err" ||
-      { echo "agt-fetch: pandoc failed: $(head -c 300 "$work/err")" >&2; exit 1; }
-    [ "$keep" = 1 ] && raw=1 ;;
-  pdf)
-    ext=pdf
-    if command -v pdftotext >/dev/null; then pdftotext -layout -- "$work/body" "$work/text.md" 2>/dev/null || : >"$work/text.md"
-    else note="pdftotext not installed: text not extracted"; fi
-    command -v pdfinfo >/dev/null && pdfinfo -- "$work/body" 2>/dev/null | sed -n 's/^Title: *//p' >"$work/title" ;;
-  docx)
-    ext=docx
-    pandoc -f docx -t gfm --wrap=none -o "$work/text.md" "$work/body" 2>/dev/null || note="conversion failed" ;;
-  text)
-    cp -- "$work/body" "$work/text.md" || exit 1 ;;
-  other)
-    # extension from the last part of the URL path; never md, the name of the text file
-    ext=${upath#*://}; case $ext in */*) ext=${ext##*/} ;; *) ext='' ;; esac
-    case $ext in *.*) ext=$(printf '%s' "${ext##*.}" | tr -cd 'a-z0-9' | cut -c1-6) ;; *) ext='' ;; esac
-    case $ext in '' | md) ext=bin ;; esac
-    note="binary content, ${ctype:-no Content-Type}: not converted" ;;
-esac
-[ -f "$work/title" ] || : >"$work/title"
+def parse_pos_int(flag: str, val: str) -> int | None:
+    if not re.fullmatch(r"[1-9][0-9]*", val):
+        return None
+    return int(val)
 
-# From here to the end, hold the lock on the index: parallel runs could otherwise pick the same
-# name, or save the same URL or content twice. An empty index (as made by agt-ws init) gets
-# its header line.
-exec 9>>"$index" || { echo "agt-fetch: cannot write $index" >&2; exit 1; }
-flock 9 || { echo "agt-fetch: cannot lock $index" >&2; exit 1; }
-if [ ! -s "$index" ]; then
-  printf 'fetched\tfile\tsha256\turl\ttitle\n' >&9 || { echo "agt-fetch: could not write $index" >&2; exit 1; }
-fi
-exit_if_saved   # again: a parallel run may have saved this URL or content meanwhile
 
-# file name stem: -n, else host+path of the URL
-if [ -n "$name" ]; then stem=$name
-else
-  stem=${url#*://}; stem=${stem%%[?#]*}; stem=${stem%/}; stem=${stem#www.}
-  stem=$(printf '%s' "$stem" | sed -E 's/\.(html?|php|aspx?|pdf|docx|txt|md)$//; s/[^A-Za-z0-9._-]+/-/g; s/-+/-/g; s/^[-.]+//; s/-+$//' | cut -c1-80)
-fi
-stem=${stem%.md}; [ -n "$stem" ] || stem=page
-reserved() { # STEM: true if a file this save would write is the index or the WebFetch log
-  local f
-  for f in "$1.md" ${ext:+"$1.$ext"} ${raw:+"$1.raw.html"}; do
-    case $f in index.tsv | fetch-log.jsonl) return 0 ;; esac
-  done
-  return 1
-}
-taken() { # STEM: true if reserved, or a file this save would write exists
-  reserved "$1" && return 0
-  local f
-  for f in "$1.md" ${ext:+"$1.$ext"} ${raw:+"$1.raw.html"}; do [ -e "$dir/$f" ] && return 0; done
-  return 1
-}
-from_url() { # FILE: true if FILE's header says it was saved from $url (url: as JSON, as written below)
-  local want
-  want=$(python3 -I -c 'import json, sys; print("url: " + json.dumps(sys.argv[1], ensure_ascii=False))' "$url")
-  sed -n '2,/^---$/p' -- "$1" | grep -qxF -- "$want"
-}
-# -f overwrites NAME.md, or the file saved from this URL: the last index row for the URL may be
-# a "same content as" row that names another URL's file, which is left alone
-reuse=''
-if [ "$force" = 1 ] && [ -n "$name" ]; then reuse=$stem
-elif [ "$force" = 1 ]; then
-  prev=$(lookup 4 "$url")
-  [ -n "$prev" ] && [ -f "$dir/$prev" ] && from_url "$dir/$prev" && reuse=${prev%.md}
-fi
-if [ -n "$reuse" ] && ! reserved "$reuse"; then stem=$reuse
-else
-  base=$stem i=2
-  while taken "$stem"; do stem=$base-$i; i=$((i + 1)); done
-fi
-[ -z "$note" ] || echo "($note; the original is $stem.$ext)" >"$work/text.md"
+class SimpleHTMLToMarkdown(HTMLParser):
+    """Stdlib fallback HTML-to-markdown converter when pandoc is not installed."""
 
-# write NAME.md (header, then text) in the work directory
-python3 -I - "$url" "$final" "$ctype" "$sha" "$work/title" "$work/text.md" "$work/out.md" "${ext:+$stem.$ext}" <<'PY' || exit 1
-import json, sys, datetime
-url, final, ctype, sha, tfile, body, out, orig = sys.argv[1:9]
-title = open(tfile, encoding='utf-8', errors='replace').read().strip()
-q = lambda s: json.dumps(s, ensure_ascii=False)
-hdr = ['---', 'url: ' + q(url)]
-if final and final != url: hdr.append('final_url: ' + q(final))
-hdr += ['fetched: ' + datetime.datetime.now().astimezone().isoformat(timespec='seconds'),
-        'content_type: ' + q(ctype), 'sha256: ' + sha, 'title: ' + q(title)]
-if orig: hdr.append('original: ' + q(orig))
-hdr.append('---')
-text = open(body, encoding='utf-8', errors='replace').read()
-open(out, 'w', encoding='utf-8').write('\n'.join(hdr) + '\n\n' + text.strip() + '\n')
-PY
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.parts: list[str] = []
+        self.in_pre = False
+        self.in_code = False
+        self.link_href: str | None = None
+        self.link_text: list[str] = []
+        self.list_depth = 0
+        self.skip_depth = 0
 
-# move the files into place (the original first, NAME.md last), then add the index row
-put() { # FILE NAME: rename FILE from the work directory to DIR/NAME
-  mv -fT -- "$1" "$dir/$2" || { echo "agt-fetch: could not write $dir/$2" >&2; exit 1; }
-}
-[ -z "$ext" ] || put "$work/body" "$stem.$ext"
-[ -z "$raw" ] || put "$work/body" "$stem.raw.html"
-put "$work/out.md" "$stem.md"
-title=$(tr '\t\n' '  ' <"$work/title" | sed 's/ *$//' | cut -c1-200)
-add_row "$stem.md" "$title"
-exec 9>&-   # release the lock
+    def _emit(self, text: str) -> None:
+        if self.link_href is not None:
+            self.link_text.append(text)
+        else:
+            self.parts.append(text)
 
-# report; warn when the text looks too short or like a login/bot/paywall page
-words=$(wc -w <"$work/text.md")
-echo "$dir/$stem.md"
-echo "agt-fetch: saved $dir/$stem.md ($kind, $words words${ext:+, original $stem.$ext})" >&2
-warn=''
-[ "$kind" = html ] || [ "$kind" = pdf ] && [ "$words" -lt 150 ] && warn="only $words words"
-grep -qiE -m1 'just a moment|enable javascript|verify you are (a )?human|captcha|access denied|sign in to continue|subscribe to (continue|read)' -- "$work/text.md" &&
-  warn="${warn:+$warn; }page text mentions a bot check, login or paywall"
-[ -n "$warn" ] && echo "agt-fetch: WARNING $warn: check $dir/$stem.md before relying on it" >&2
-exit 0
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        t = tag.lower()
+        if t in DROP_TAGS or t == "head":
+            self.skip_depth += 1
+            return
+        if self.skip_depth:
+            return
+        attr_map = dict(attrs)
+        if t in ("h1", "h2", "h3", "h4", "h5", "h6"):
+            self._emit(f"\n\n{'#' * int(t[1])} ")
+        elif t in ("p", "div", "section", "article", "header", "main"):
+            self._emit("\n\n")
+        elif t == "br":
+            self._emit("  \n")
+        elif t == "hr":
+            self._emit("\n\n---\n\n")
+        elif t == "blockquote":
+            self._emit("\n\n> ")
+        elif t in ("ul", "ol"):
+            self.list_depth += 1
+            self._emit("\n")
+        elif t == "li":
+            indent = "  " * max(0, self.list_depth - 1)
+            self._emit(f"\n{indent}- ")
+        elif t == "pre":
+            self.in_pre = True
+            self._emit("\n\n```\n")
+        elif t == "code" and not self.in_pre:
+            self.in_code = True
+            self._emit("`")
+        elif t == "a":
+            href = (attr_map.get("href") or "").strip()
+            if href and not href.startswith(("javascript:", "#")):
+                self.link_href = href
+                self.link_text = []
+
+    def handle_endtag(self, tag: str) -> None:
+        t = tag.lower()
+        if t in DROP_TAGS or t == "head":
+            self.skip_depth = max(0, self.skip_depth - 1)
+            return
+        if self.skip_depth:
+            return
+        if t in ("h1", "h2", "h3", "h4", "h5", "h6", "p", "blockquote"):
+            self._emit("\n\n")
+        elif t in ("ul", "ol"):
+            self.list_depth = max(0, self.list_depth - 1)
+            self._emit("\n\n")
+        elif t == "pre":
+            self.in_pre = False
+            self._emit("\n```\n\n")
+        elif t == "code" and not self.in_pre and self.in_code:
+            self.in_code = False
+            self._emit("`")
+        elif t == "a" and self.link_href is not None:
+            href = self.link_href
+            text = " ".join("".join(self.link_text).split())
+            self.link_href = None
+            self.link_text = []
+            if text and text != href:
+                self.parts.append(f"[{text}]({href})")
+            elif text:
+                self.parts.append(text)
+
+    def handle_data(self, data: str) -> None:
+        if self.skip_depth:
+            return
+        if self.in_pre or self.in_code:
+            self._emit(data)
+        else:
+            collapsed = re.sub(r"[ \t\r\n]+", " ", data)
+            if collapsed:
+                self._emit(collapsed)
+
+    def get_markdown(self) -> str:
+        raw = "".join(self.parts)
+        lines = [ln.rstrip() for ln in raw.splitlines()]
+        text = "\n".join(lines)
+        text = re.sub(r"\n{3,}", "\n\n", text)
+        return text.strip()
+
+
+def lookup_index(index_path: Path, col: int, value: str) -> str:
+    if not index_path.is_file() or index_path.stat().st_size == 0:
+        return ""
+    found = ""
+    with index_path.open("r", encoding="utf-8", errors="replace") as f:
+        for idx, line in enumerate(f):
+            if idx == 0:
+                continue
+            parts = line.rstrip("\r\n").split("\t")
+            if len(parts) > col and parts[col] == value:
+                found = parts[1]
+    return found
+
+
+def looks_html(data: bytes) -> bool:
+    head = data[:4096]
+    return bool(re.search(rb"<(?:!doctype html|html|head|body)\b", head, re.I))
+
+
+def is_utf8_text(data: bytes) -> bool:
+    if b"\x00" in data:
+        return False
+    try:
+        data.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
+
+
+def detect_kind(data: bytes, ctype: str, url: str, final_url: str) -> str:
+    lc = ctype.lower()
+    upath = url.split("?", 1)[0].split("#", 1)[0].lower()
+    fpath = final_url.split("?", 1)[0].split("#", 1)[0].lower()
+    if data.startswith(b"%PDF"):
+        return "pdf"
+    if data.startswith(b"PK\x03\x04") and (
+        "wordprocessingml" in lc or upath.endswith(".docx") or fpath.endswith(".docx")
+    ):
+        return "docx"
+    if "text/html" in lc or "xhtml" in lc:
+        return "html"
+    if lc.startswith("text/") or any(k in lc for k in ("json", "/xml", "+xml", "csv")):
+        return "text"
+    if looks_html(data):
+        return "html"
+    if is_utf8_text(data):
+        return "text"
+    return "other"
+
+
+def decode_html(raw: bytes, ctype: str) -> tuple[str, str]:
+    m = re.search(r'charset=["\']?([\w-]+)', ctype, re.I)
+    if not m:
+        mb = re.search(rb'<meta[^>]+charset=["\']?([\w-]+)', raw[:8192], re.I)
+        cs = mb.group(1).decode("ascii", errors="ignore") if mb else "utf-8"
+    else:
+        cs = m.group(1)
+    try:
+        text = raw.decode(cs, errors="replace")
+    except LookupError:
+        text = raw.decode("utf-8", errors="replace")
+    tm = re.search(r"<title[^>]*>(.*?)</title>", text, re.I | re.S)
+    title = " ".join(html_mod.unescape(tm.group(1)).split()) if tm else ""
+    for tag in DROP_TAGS:
+        text = re.sub(rf"<{tag}\b.*?</{tag}\s*>", " ", text, flags=re.I | re.S)
+    return text, title
+
+
+def html_to_markdown(cleaned_html: str, work: Path) -> str:
+    use_pandoc = shutil.which("pandoc") and not os.environ.get("AGT_FETCH_NO_PANDOC")
+    if use_pandoc:
+        clean_file = work / "clean.html"
+        out_file = work / "text.md"
+        clean_file.write_text(cleaned_html, encoding="utf-8")
+        res = subprocess.run(
+            ["pandoc", "-f", "html", "-t", "gfm-raw_html", "--wrap=none", "-o", str(out_file), str(clean_file)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode == 0 and out_file.is_file():
+            return out_file.read_text(encoding="utf-8", errors="replace")
+    parser = SimpleHTMLToMarkdown()
+    parser.feed(cleaned_html)
+    parser.close()
+    return parser.get_markdown()
+
+
+def stem_from_url(url: str) -> str:
+    s = re.sub(r"^https?://", "", url)
+    s = s.split("?", 1)[0].split("#", 1)[0].rstrip("/")
+    if s.startswith("www."):
+        s = s[4:]
+    s = re.sub(r"\.(?:html?|php|aspx?|pdf|docx|txt|md)$", "", s, flags=re.I)
+    s = re.sub(r"[^A-Za-z0-9._-]+", "-", s)
+    s = re.sub(r"-+", "-", s).lstrip("-.").rstrip("-")
+    s = s[:80]
+    return s or "page"
+
+
+def file_has_url_header(path: Path, url: str) -> bool:
+    want = "url: " + json.dumps(url, ensure_ascii=False)
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as f:
+            first = f.readline().rstrip("\r\n")
+            if first != "---":
+                return False
+            for line in f:
+                s = line.rstrip("\r\n")
+                if s == "---":
+                    return False
+                if s == want:
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def main(argv: list[str]) -> int:
+    dir_str = "./sources"
+    name = ""
+    maxmb = 20
+    tmo = 60
+    force = False
+    keep_raw = False
+
+    try:
+        opts, args = getopt.getopt(argv, "d:n:m:t:fkh", ["help"])
+    except getopt.GetoptError as e:
+        return misuse(str(e))
+
+    for opt, val in opts:
+        if opt in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return 0
+        if opt == "-d":
+            dir_str = val
+        elif opt == "-n":
+            name = val
+        elif opt == "-m":
+            parsed = parse_pos_int("-m", val)
+            if parsed is None:
+                return misuse(f"-m needs a positive integer (MB), not '{val}'")
+            maxmb = parsed
+        elif opt == "-t":
+            parsed = parse_pos_int("-t", val)
+            if parsed is None:
+                return misuse(f"-t needs a positive integer (seconds), not '{val}'")
+            tmo = parsed
+        elif opt == "-f":
+            force = True
+        elif opt == "-k":
+            keep_raw = True
+
+    if not args:
+        return misuse("missing URL")
+    if len(args) > 1:
+        return misuse("one URL at a time")
+    url = args[0]
+    if not (url.startswith("http://") or url.startswith("https://")):
+        return misuse(f"not an http(s) URL: {url}")
+    if "/" in name:
+        return misuse("-n NAME must not contain '/'")
+    if not shutil.which("curl"):
+        print("agt-fetch: curl is required", file=sys.stderr)
+        return 1
+
+    out_dir = Path(dir_str)
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        print(f"agt-fetch: cannot create {dir_str}: {e}", file=sys.stderr)
+        return 1
+    index_path = out_dir / "index.tsv"
+
+    if not force:
+        prev = lookup_index(index_path, 3, url)
+        if prev and (out_dir / prev).exists():
+            print(f"{dir_str}/{prev}")
+            print(f"agt-fetch: already saved {url} (use -f to refetch)", file=sys.stderr)
+            return 0
+
+    try:
+        work_str = tempfile.mkdtemp(prefix=".agt-fetch.", dir=str(out_dir))
+    except OSError as e:
+        print(f"agt-fetch: cannot write in {dir_str}: {e}", file=sys.stderr)
+        return 1
+    work = Path(work_str)
+
+    try:
+        body_path = work / "body"
+        maxb = maxmb * 1024 * 1024
+        res = subprocess.run(
+            [
+                "curl", "-sS", "-g", "-L",
+                "--max-redirs", "10",
+                "--proto", "=http,https",
+                "--proto-redir", "=http,https",
+                "--max-time", str(tmo),
+                "--max-filesize", str(maxb),
+                "-A", UA,
+                "-H", "Accept: text/html,application/xhtml+xml,application/pdf;q=0.9,*/*;q=0.8",
+                "-o", str(body_path),
+                "-w", "%{http_code}\n%{content_type}\n%{url_effective}",
+                "--", url,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if res.returncode != 0:
+            if res.returncode == 63:
+                print(f"agt-fetch: larger than {maxmb} MB, not saved (raise with -m)", file=sys.stderr)
+            print(f"agt-fetch: download failed (curl exit {res.returncode}): {url}", file=sys.stderr)
+            return 1
+
+        meta = res.stdout.splitlines()
+        code = meta[0] if len(meta) > 0 else ""
+        ctype = meta[1] if len(meta) > 1 else ""
+        final_url = meta[2] if len(meta) > 2 else url
+        if not (len(code) == 3 and code.startswith("2")):
+            print(f"agt-fetch: HTTP {code} for {url}, not saved", file=sys.stderr)
+            return 1
+
+        data = body_path.read_bytes()
+        if len(data) > maxb:
+            print(f"agt-fetch: larger than {maxmb} MB, not saved", file=sys.stderr)
+            return 1
+        if len(data) == 0:
+            print(f"agt-fetch: empty response from {url}", file=sys.stderr)
+            return 1
+
+        sha = hashlib.sha256(data).hexdigest()
+        kind = detect_kind(data, ctype, url, final_url)
+
+        ext = ""
+        note = ""
+        raw_html = False
+        title = ""
+        md_text = ""
+
+        if kind == "html":
+            cleaned, title = decode_html(data, ctype)
+            md_text = html_to_markdown(cleaned, work)
+            raw_html = keep_raw
+        elif kind == "pdf":
+            ext = "pdf"
+            if shutil.which("pdftotext"):
+                r = subprocess.run(
+                    ["pdftotext", "-layout", "--", str(body_path), "-"],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                md_text = r.stdout if r.returncode == 0 else ""
+            else:
+                note = "pdftotext not installed: text not extracted"
+            if shutil.which("pdfinfo"):
+                r = subprocess.run(
+                    ["pdfinfo", "--", str(body_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                for line in r.stdout.splitlines():
+                    if line.startswith("Title:"):
+                        title = line[6:].strip()
+                        break
+        elif kind == "docx":
+            ext = "docx"
+            if shutil.which("pandoc") and not os.environ.get("AGT_FETCH_NO_PANDOC"):
+                out_md = work / "text.md"
+                r = subprocess.run(
+                    ["pandoc", "-f", "docx", "-t", "gfm", "--wrap=none", "-o", str(out_md), str(body_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                if r.returncode == 0 and out_md.is_file():
+                    md_text = out_md.read_text(encoding="utf-8", errors="replace")
+                else:
+                    note = "conversion failed"
+            else:
+                note = "pandoc not installed: docx not converted"
+        elif kind == "text":
+            md_text = data.decode("utf-8", errors="replace")
+        else:
+            upath = url.split("?", 1)[0].split("#", 1)[0].lower()
+            tail = upath.split("://", 1)[-1]
+            fname = tail.rsplit("/", 1)[-1] if "/" in tail else ""
+            raw_ext = re.sub(r"[^a-z0-9]", "", fname.rsplit(".", 1)[-1])[:6] if "." in fname else ""
+            ext = raw_ext if raw_ext and raw_ext != "md" else "bin"
+            note = f"binary content, {ctype or 'no Content-Type'}: not converted"
+
+        with index_path.open("a+", encoding="utf-8") as idx_f:
+            fcntl.flock(idx_f.fileno(), fcntl.LOCK_EX)
+            idx_f.seek(0, os.SEEK_END)
+            if idx_f.tell() == 0:
+                idx_f.write("fetched\tfile\tsha256\turl\ttitle\n")
+                idx_f.flush()
+
+            if not force:
+                prev = lookup_index(index_path, 3, url)
+                if prev and (out_dir / prev).exists():
+                    print(f"{dir_str}/{prev}")
+                    print(f"agt-fetch: already saved {url} (use -f to refetch)", file=sys.stderr)
+                    return 0
+                prev_sha = lookup_index(index_path, 2, sha)
+                if prev_sha and (out_dir / prev_sha).exists():
+                    now_s = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+                    idx_f.write(f"{now_s}\t{prev_sha}\t{sha}\t{url}\t(same content as {prev_sha})\n")
+                    idx_f.flush()
+                    print(f"{dir_str}/{prev_sha}")
+                    print(f"agt-fetch: identical content already saved as {prev_sha}", file=sys.stderr)
+                    return 0
+
+            stem = (name if name else stem_from_url(url))
+            if stem.endswith(".md"):
+                stem = stem[:-3]
+            if not stem:
+                stem = "page"
+
+            def candidate_files(st: str) -> list[str]:
+                files = [f"{st}.md"]
+                if ext:
+                    files.append(f"{st}.{ext}")
+                if raw_html:
+                    files.append(f"{st}.raw.html")
+                return files
+
+            def is_reserved(st: str) -> bool:
+                return any(fn in ("index.tsv", "fetch-log.jsonl") for fn in candidate_files(st))
+
+            def is_taken(st: str) -> bool:
+                return is_reserved(st) or any((out_dir / fn).exists() for fn in candidate_files(st))
+
+            reuse = ""
+            if force and name:
+                reuse = stem
+            elif force:
+                prev = lookup_index(index_path, 3, url)
+                if prev and (out_dir / prev).is_file() and file_has_url_header(out_dir / prev, url):
+                    reuse = prev[:-3] if prev.endswith(".md") else prev
+
+            if reuse and not is_reserved(reuse):
+                stem = reuse
+            else:
+                base = stem
+                n = 2
+                while is_taken(stem):
+                    stem = f"{base}-{n}"
+                    n += 1
+
+            if note:
+                md_text = f"({note}; the original is {stem}.{ext})"
+
+            q = lambda s: json.dumps(s, ensure_ascii=False)
+            now_s = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+            hdr = ["---", f"url: {q(url)}"]
+            if final_url and final_url != url:
+                hdr.append(f"final_url: {q(final_url)}")
+            hdr.extend([
+                f"fetched: {now_s}",
+                f"content_type: {q(ctype)}",
+                f"sha256: {sha}",
+                f"title: {q(title)}",
+            ])
+            if ext:
+                hdr.append(f"original: {q(f'{stem}.{ext}')}")
+            hdr.append("---")
+            out_md_path = work / "out.md"
+            out_md_path.write_text("\n".join(hdr) + "\n\n" + md_text.strip() + "\n", encoding="utf-8")
+
+            if ext:
+                os.replace(str(body_path), str(out_dir / f"{stem}.{ext}"))
+            elif raw_html:
+                os.replace(str(body_path), str(out_dir / f"{stem}.raw.html"))
+            os.replace(str(out_md_path), str(out_dir / f"{stem}.md"))
+
+            clean_title = re.sub(r"[\t\r\n]+", " ", title).strip()[:200]
+            idx_f.write(f"{now_s}\t{stem}.md\t{sha}\t{url}\t{clean_title}\n")
+            idx_f.flush()
+
+        words = len(md_text.split())
+        print(f"{dir_str}/{stem}.md")
+        orig_note = f", original {stem}.{ext}" if ext else ""
+        print(f"agt-fetch: saved {dir_str}/{stem}.md ({kind}, {words} words{orig_note})", file=sys.stderr)
+
+        warns: list[str] = []
+        if kind in ("html", "pdf") and words < 150:
+            warns.append(f"only {words} words")
+        if WALL_RE.search(md_text):
+            warns.append("page text mentions a bot check, login or paywall")
+        if warns:
+            print(
+                f"agt-fetch: WARNING {'; '.join(warns)}: check {dir_str}/{stem}.md before relying on it",
+                file=sys.stderr,
+            )
+        return 0
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

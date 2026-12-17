@@ -1,57 +1,94 @@
-#!/usr/bin/env bash
+#!/usr/bin/env python3
 # agt: list agt-* tools, or dispatch: agt NAME ARGS == agt-NAME ARGS
-set -u
-self=$(readlink -f -- "$0")
-root=$(dirname -- "$(dirname -- "$self")")
-# shellcheck source=../lib/agt-cli.sh
-. "$root/lib/agt-cli.sh"
+import os
+import sys
+from pathlib import Path
 
-list() { # one line per bin/agt-* tool: name and the "# agt: " line from its header
-  local f
-  for f in "$root"/bin/agt-*; do
-    printf '  %-14s %s\n' "$(basename -- "$f")" "$(sed -n 's/^# agt: //p;T;q' "$f")"
-  done
-}
+ROOT = Path(__file__).resolve().parent.parent
 
-usage() {
-  cat <<'U'
-usage: agt                   list the tools
-       agt TOOL [ARGS...]    run agt-TOOL with ARGS (agt ps -x sshd is agt-ps -x sshd)
+
+def read_version() -> str:
+    vf = ROOT / "VERSION"
+    return vf.read_text(encoding="utf-8").strip() if vf.is_file() else "dev"
+
+
+def list_tools() -> list[tuple[str, str]]:
+    out = []
+    for p in sorted((ROOT / "bin").glob("agt-*")):
+        if not p.is_file():
+            continue
+        desc = ""
+        try:
+            with p.open(encoding="utf-8", errors="replace") as f:
+                for _ in range(5):
+                    line = f.readline()
+                    if line.startswith("# agt: "):
+                        desc = line[7:].strip()
+                        break
+        except OSError:
+            pass
+        out.append((p.name, desc))
+    return out
+
+
+def list_hooks() -> list[str]:
+    hdir = ROOT / "hooks"
+    if not hdir.is_dir():
+        return []
+    return sorted(p.name for p in hdir.glob("agt-*") if p.is_file())
+
+
+def usage() -> str:
+    tools = "\n".join(f"  {name:<14} {desc}" for name, desc in list_tools())
+    hooks = " ".join(list_hooks()) or "(none)"
+    return f"""usage: agt                   list the tools
+       agt TOOL [ARGS...]    run agt-TOOL with ARGS (agt pwait -p 123 is agt-pwait -p 123)
        agt -V | --version    print the version
 
-Shell helpers for coding agents: wait for processes, ports, files or log lines without
-self-matching loops; run commands with a timeout and capped, secret-redacted output; kill
-process trees safely; summarize git state; save web pages as markdown for research.
-Each tool prints its own help with -h or --help.
+Portable Python 3 helpers for coding agents. Each tool prints its own help with -h or --help.
 
 Tools:
-U
-  list
-  cat <<U
+{tools}
 
-Claude Code hooks (register in ~/.claude/settings.json; see their --help):
-  $(cd "$root/hooks" && echo agt-*)
+Claude Code hooks (register in ~/.claude/settings.json; see --help):
+  {hooks}
 
 Examples:
-  agt                        # the list above
+  agt                        # list tools
   agt pwait -f 'make test'   # same as: agt-pwait -f 'make test'
 
 Exit status: that of the tool run; 0 for the list, help or version; 2 for an unknown tool
 or option.
-U
-}
+"""
 
-case ${1:-} in
-  '')
-    echo "agt $(cat "$root/VERSION"): helpers for coding agents (agt-X -h for usage)"
-    list
-    echo "Never wait with 'while pgrep -f'/'ps | grep' loops; use agt-pwait."
-    exit 0 ;;
-  -h | --help) usage; exit 0 ;;
-  -V | --version) echo "agt $(cat "$root/VERSION")"; exit 0 ;;
-  -*) agt_misuse "unknown option $1" ;;
-esac
-cmd=$1; shift
-if [ -x "$root/bin/agt-$cmd" ]; then exec "$root/bin/agt-$cmd" "$@"; fi
-echo "agt: unknown tool '$cmd' (run 'agt' for the list)" >&2
-exit 2
+
+def main(argv: list[str]) -> int:
+    if not argv:
+        print(f"agt {read_version()}: helpers for coding agents (agt-X -h for usage)")
+        for name, desc in list_tools():
+            print(f"  {name:<14} {desc}")
+        print("Never wait with 'while pgrep -f'/'ps | grep' loops; use agt-pwait.")
+        return 0
+
+    arg = argv[0]
+    if arg in ("-h", "--help"):
+        sys.stdout.write(usage())
+        return 0
+    if arg in ("-V", "--version"):
+        print(f"agt {read_version()}")
+        return 0
+    if arg.startswith("-"):
+        print(f"agt: unknown option {arg}", file=sys.stderr)
+        print("usage: agt [TOOL [ARGS...]] | -V | -h", file=sys.stderr)
+        print("Try 'agt --help' for more information.", file=sys.stderr)
+        return 2
+
+    target = ROOT / "bin" / f"agt-{arg}"
+    if target.is_file() and os.access(target, os.X_OK):
+        os.execv(str(target), [target.name, *argv[1:]])
+    print(f"agt: unknown tool '{arg}' (run 'agt' for the list)", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
