@@ -1,9 +1,9 @@
-<!-- edited 2026-12-17T09:36-05:00 gemini-4-neon -->
+<!-- edited 2026-12-17T09:58-05:00 gemini-4-neon -->
 # agent-config
 
 Shared configuration, on-demand skills, and portable Python 3 helpers for coding agents across **Anthropic (Claude Code)**, **OpenAI (Codex CLI)**, and **Google (Gemini CLI & Antigravity)**, installed into `$HOME` via symlinks.
 
-Works on stock Linux and stock macOS with no Homebrew GNU-tool requirements.
+Works on stock Linux and stock macOS with no Homebrew GNU-tool requirements. See `DESIGN.md` for the full file tree, rule-tiering rationale, and scope of each component.
 
 ## Requirements
 
@@ -34,6 +34,7 @@ hooks/agt-guard-bash   Claude Code PreToolUse hook blocking self-matching wait l
 bin/agt*               portable Python 3 helpers (agt, agt-fetch, agt-stamp, agt-pwait, agt-init)
 links.txt, install.sh  symlink manifest and bash 3.2-safe installer
 tests/run_tests.py     portable stdlib Python test suite
+DESIGN.md              architecture, rule tiering, file tree, and scope rationale
 ```
 
 | Source                 | Installed Link(s)                                             | Used By                              |
