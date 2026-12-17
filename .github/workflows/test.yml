@@ -1,14 +1,11 @@
-# Lint and test on GitHub Actions, on Ubuntu and macOS: shellcheck, then the full suite
-# (tests/run-tests.sh).
+# Lint and test on Ubuntu and macOS with zero Homebrew GNU-tool installs.
 name: test
 
 on:
   push:
-    branches: [main, 'feature/**']   # feature branches: test before the local merge to main
+    branches: [main, 'feature/**']
   pull_request:
-  schedule:
-    - cron: '17 4 * * 1'   # weekly, Monday 04:17 UTC: catches breakage from runner/tool updates
-  workflow_dispatch:         # run by hand from the Actions tab, or: gh workflow run test.yml --ref BRANCH
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,59 +14,19 @@ jobs:
   linux:
     name: test (ubuntu)
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    env:
-      # procps pgrep matches its own ancestors, so the naive `while pgrep -f` regression test in
-      # test-pwait.sh must run here; this makes its "skip" (a broken probe) a failure.
-      AGT_TEST_REQUIRE_SELFMATCH: 1
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-
-      # pandoc and poppler-utils (pdftotext, pdfinfo) for test-fetch.sh, jq for test-guard.sh.
-      # curl, python3 and flock (util-linux) are already on the runner.
-      - name: Install tools
-        run: |
-          sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends pandoc poppler-utils shellcheck jq
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"   # where install.sh links agt*; agt-doctor checks it
-
-      # Fail here, not in a confusing test, if a required tool is missing.
-      - name: Prerequisites
-        run: bin/agt-doctor
-
-      # The same command as in tests/run-tests.sh, as its own step so a lint failure stands out
-      # (run-tests.sh skips shellcheck when it is not installed).
       - name: shellcheck
-        run: shellcheck -x -P SCRIPTDIR install.sh bin/* hooks/* lib/*.sh tests/*.sh
-
+        run: shellcheck install.sh
       - name: Tests
-        run: bash tests/run-tests.sh
+        run: python3 -B tests/run_tests.py
 
   macos:
     name: test (macos)
     runs-on: macos-latest
-    timeout-minutes: 25
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
-      HOMEBREW_NO_INSTALL_CLEANUP: 1
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-
-      # Homebrew bash (macOS /bin/bash is 3.2) and the GNU tools, with their gnubin directories
-      # ahead of /usr/bin, and ~/.local/bin, as in the README's macOS setup. shellcheck runs on
-      # Linux only.
-      - name: Install tools
-        run: |
-          brew install bash coreutils findutils gnu-sed flock pandoc jq poppler
-          b=$(brew --prefix)
-          printf '%s\n' "$b/bin" "$b/opt/coreutils/libexec/gnubin" \
-            "$b/opt/findutils/libexec/gnubin" "$b/opt/gnu-sed/libexec/gnubin" \
-            "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      # Fail here, not in a confusing test, if PATH does not give bash 4.4+ and the GNU tools first,
-      # or a required tool is missing.
-      - name: Prerequisites
-        run: bin/agt-doctor
-
       - name: Tests
-        run: bash tests/run-tests.sh
+        run: python3 -B tests/run_tests.py
