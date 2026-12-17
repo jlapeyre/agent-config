@@ -490,10 +490,48 @@ class TestInstaller(unittest.TestCase):
         # Foreign symlink -> kept on uninstall
         (self.fake_home / ".local" / "bin" / "other-tool").symlink_to("/bin/true")
 
+        # Existing ~/.claude/settings.json with user keys, another hook, and retired agt-log-web
+        settings_path = self.fake_home / ".claude" / "settings.json"
+        settings_path.write_text(
+            json.dumps({
+                "model": "opus",
+                "permissions": {"allow": ["Read"]},
+                "hooks": {
+                    "PreToolUse": [
+                        {"matcher": "Edit", "hooks": [{"type": "command", "command": "/usr/local/bin/other-hook"}]}
+                    ],
+                    "PostToolUse": [
+                        {"matcher": "WebFetch|WebSearch", "hooks": [{"type": "command", "command": "$HOME/.claude/hooks/agt-log-web"}]}
+                    ],
+                },
+            }) + "\n",
+            encoding="utf-8",
+        )
+
         r1 = run_cmd([str(INSTALL)], env=env)
         self.assertEqual(r1.returncode, 0, r1.stdout + r1.stderr)
         self.assertIn("backup", r1.stdout)
         self.assertIn("prune", r1.stdout)
+        self.assertIn("update  ~/.claude/settings.json", r1.stdout)
+
+        # Verify non-destructive merge of ~/.claude/settings.json
+        merged = json.loads(settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(merged["model"], "opus")
+        self.assertEqual(merged["permissions"], {"allow": ["Read"]})
+        self.assertEqual(merged["cleanupPeriodDays"], 365)
+        pre_cmds = [h["command"] for g in merged["hooks"]["PreToolUse"] for h in g["hooks"]]
+        self.assertIn("/usr/local/bin/other-hook", pre_cmds)
+        self.assertIn("$HOME/.claude/hooks/agt-guard-bash", pre_cmds)
+        self.assertNotIn("PostToolUse", merged["hooks"])  # retired agt-log-web pruned
+        settings_backups = list((self.fake_home / ".local" / "state" / "agent-config" / "backup").glob("*/.claude/settings.json"))
+        self.assertEqual(len(settings_backups), 1)
+
+        # Verify higher user cleanupPeriodDays is preserved
+        merged["cleanupPeriodDays"] = 730
+        settings_path.write_text(json.dumps(merged, indent=2) + "\n", encoding="utf-8")
+        r_keep = run_cmd([str(INSTALL)], env=env)
+        self.assertEqual(r_keep.returncode, 0, r_keep.stdout + r_keep.stderr)
+        self.assertEqual(json.loads(settings_path.read_text(encoding="utf-8"))["cleanupPeriodDays"], 730)
 
         # Verify all 3 vendors + shared + bin
         expected = [
@@ -531,11 +569,16 @@ class TestInstaller(unittest.TestCase):
         r_chk = run_cmd([str(INSTALL), "--check"], env=env)
         self.assertEqual(r_chk.returncode, 0, r_chk.stdout)
 
-        # --uninstall removes repo links and keeps foreign link
+        # --uninstall removes repo links and agt-guard-bash hook, keeps foreign link and other settings
         r_un = run_cmd([str(INSTALL), "--uninstall"], env=env)
         self.assertEqual(r_un.returncode, 0, r_un.stdout)
         self.assertFalse((self.fake_home / ".codex" / "AGENTS.md").is_symlink())
         self.assertTrue((self.fake_home / ".local" / "bin" / "other-tool").is_symlink())
+        after_un = json.loads(settings_path.read_text(encoding="utf-8"))
+        self.assertEqual(after_un["model"], "opus")
+        self.assertEqual(after_un["cleanupPeriodDays"], 730)
+        un_cmds = [h["command"] for g in after_un["hooks"]["PreToolUse"] for h in g["hooks"]]
+        self.assertEqual(un_cmds, ["/usr/local/bin/other-hook"])
 
 
 if __name__ == "__main__":

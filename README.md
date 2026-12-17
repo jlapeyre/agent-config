@@ -1,4 +1,4 @@
-<!-- edited 2026-12-17T09:58-05:00 gemini-4-neon -->
+<!-- edited 2026-12-17T10:20-05:00 gemini-4-neon -->
 # agent-config
 
 Shared configuration, on-demand skills, and portable Python 3 helpers for coding agents across **Anthropic (Claude Code)**, **OpenAI (Codex CLI)**, and **Google (Gemini CLI & Antigravity)**, installed into `$HOME` via symlinks.
@@ -48,31 +48,19 @@ DESIGN.md              architecture, rule tiering, file tree, and scope rational
 | `hooks/agt-guard-bash` | `~/.claude/hooks/agt-guard-bash`                              | Anthropic Claude Code                |
 | `bin/agt*`             | `~/.local/bin/<name>`                                         | All shells and agents                |
 
-## Runtime Settings (Managed Manually)
+## Runtime Settings
 
-Vendor runtime files (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`, credentials, sessions) are not symlinked because the CLIs rewrite them.
+Vendor runtime files (`~/.claude/settings.json`, `~/.codex/config.toml`, `~/.gemini/settings.json`, credentials, sessions) are never symlinked because the CLIs rewrite them.
 
 ### Claude Code (`~/.claude/settings.json`)
 
-Register the bash-guard hook and extend transcript retention so session and subagent logs remain available on disk without duplicating them into project folders:
+`install.sh` performs a **non-destructive JSON merge** into `~/.claude/settings.json` (backing up the existing file first, preserving all other keys such as `permissions`, `model`, `env`, and other hooks):
 
-```json
-{
-  "cleanupPeriodDays": 365,
-  "hooks": {
-    "PreToolUse": [
-      {
-        "matcher": "Bash",
-        "hooks": [
-          { "type": "command", "command": "$HOME/.claude/hooks/agt-guard-bash" }
-        ]
-      }
-    ]
-  }
-}
-```
+- Sets `"cleanupPeriodDays": 365` if unset or below 365 (keeps full session and subagent transcripts on disk for a year instead of Claude Code's 30-day default).
+- Registers the `PreToolUse` `Bash` hook `$HOME/.claude/hooks/agt-guard-bash` if not already present (and removes it cleanly on `--uninstall`).
+- Prunes any retired `agt-log-web` hook entry if its file is gone.
 
-Optional model restriction (if you want to pin Claude Code to Opus/Fable only):
+Optional model restriction (add by hand if you want to pin Claude Code to Opus/Fable only):
 
 ```json
 {
@@ -86,7 +74,7 @@ Optional model restriction (if you want to pin Claude Code to Opus/Fable only):
 
 ### Codex CLI and Gemini CLI / Antigravity
 
-No extra settings are required for global rules or skills; `~/.codex/config.toml` and `~/.gemini/settings.json` remain under each CLI's control.
+No extra settings are required for global rules or skills, and neither auto-purges sessions after 30 days by default; `~/.codex/config.toml` and `~/.gemini/settings.json` remain under each CLI's control.
 
 ## Helpers (`agt`)
 

@@ -10,18 +10,22 @@ usage: install.sh [-n|--dry-run] [--check | --uninstall] [-h|--help]
 
 Make the symlinks listed in links.txt (next to this script), so the files in this checkout
 become the live configuration for Claude Code, Codex CLI, Gemini CLI/Antigravity, and
-~/.local/bin. Idempotent: run again after adding files or moving the checkout.
+~/.local/bin, and non-destructively merge baseline settings (cleanupPeriodDays=365 and
+the agt-guard-bash PreToolUse hook) into ~/.claude/settings.json. Idempotent: run again
+after adding files or moving the checkout.
 
 Options:
   -n, --dry-run   print the actions; change nothing
-  --check         report only; exit 1 if any link is missing, wrong or broken
-  --uninstall     remove links that point into this repo; never touches real files
+  --check         report only; exit 1 if any link or setting needs install.sh
+  --uninstall     remove links pointing into this repo and the agt-guard-bash hook entry;
+                  never touches real files or unrelated settings
   -h, --help      show this help
 
-One line per link: ok, link (created), relink (was a symlink elsewhere, or dangling),
+One line per item: ok, link (created), relink (was a symlink elsewhere, or dangling),
 backup (a real file or directory is moved to ${XDG_STATE_HOME:-~/.local/state}/
 agent-config/backup/<time>/<path under ~>, then linked), prune (dangling link into this
-repo), skip (glob with no match); unlink and keep with --uninstall.
+repo), update (non-destructive merge into ~/.claude/settings.json), skip (glob with no
+match); unlink and keep with --uninstall.
 
 Exit status: 0 ok, 1 --check found problems or an entry failed, 2 usage error.
 EOF
@@ -70,7 +74,7 @@ manifest=$root/links.txt
 [ -f "$manifest" ] || { echo "install.sh: missing $manifest" >&2; exit 2; }
 broot=${XDG_STATE_HOME:-$HOME/.local/state}/agent-config/backup
 bdir=$broot/$(date +%Y%m%d-%H%M%S)
-changes=0 errors=0 backed_up=0 hook_changed=0
+changes=0 errors=0 backed_up=0
 
 say() { printf '%-7s %s\n' "$1" "$2"; }
 err() { printf 'error   %s\n' "$1" >&2; errors=$((errors + 1)); }
@@ -79,10 +83,7 @@ run() { [ "$dry" = 1 ] || "$@"; }
 tilde() { case $1 in "$HOME"/*) printf '~/%s' "${1#"$HOME"/}" ;; *) printf %s "$1" ;; esac; }
 rel() { case $1 in "$root"/*) printf '%s' "${1#"$root"/}" ;; *) printf '%s' "$1" ;; esac; }
 into_repo() { case $1 in "$root" | "$root"/*) return 0 ;; esac; return 1; }
-changed() {
-  changes=$((changes + 1))
-  case $1 in "$HOME"/.claude/hooks/*) hook_changed=1 ;; esac
-}
+changed() { changes=$((changes + 1)); }
 
 backup_path() {
   local r b i=1
@@ -188,20 +189,191 @@ done 3<"$manifest"
 prune_dir "$HOME/.claude/hooks"
 prune_one "$HOME/.claude/agents"
 
+# Non-destructive JSON merge for ~/.claude/settings.json:
+# - install: ensures cleanupPeriodDays >= 365, registers agt-guard-bash PreToolUse hook,
+#   and prunes any retired agt-log-web PostToolUse hook entry.
+# - uninstall: removes the agt-guard-bash PreToolUse hook entry; keeps all other settings.
+sync_claude_settings() {
+  if ! command -v python3 >/dev/null 2>&1; then
+    if [ "$mode" != uninstall ]; then
+      err "python3 not found: skipped ~/.claude/settings.json merge"
+    fi
+    return
+  fi
+  local rc=0
+  python3 - "$HOME/.claude/settings.json" "$bdir/.claude/settings.json" "$mode" "$dry" <<'PY' || rc=$?
+import json, os, shutil, sys, tempfile
+from pathlib import Path
+
+settings_path = Path(sys.argv[1])
+backup_path = Path(sys.argv[2])
+mode = sys.argv[3]
+dry = sys.argv[4] == "1"
+
+GUARD_CMD = "$HOME/.claude/hooks/agt-guard-bash"
+MIN_CLEANUP_DAYS = 365
+
+
+def is_hook_cmd(entry: object, suffix: str) -> bool:
+    if not isinstance(entry, dict):
+        return False
+    cmd = entry.get("command")
+    return isinstance(cmd, str) and (cmd == suffix or cmd.endswith("/" + suffix))
+
+
+def has_hook(entries: object, suffix: str) -> bool:
+    if not isinstance(entries, list):
+        return False
+    for group in entries:
+        if not isinstance(group, dict):
+            continue
+        for h in group.get("hooks", []) or []:
+            if is_hook_cmd(h, suffix):
+                return True
+    return False
+
+
+def strip_hook(entries: list, suffix: str) -> tuple[list, bool]:
+    changed = False
+    new_groups = []
+    for group in entries:
+        if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+            new_groups.append(group)
+            continue
+        kept = [h for h in group["hooks"] if not is_hook_cmd(h, suffix)]
+        if len(kept) != len(group["hooks"]):
+            changed = True
+            if kept:
+                g = dict(group)
+                g["hooks"] = kept
+                new_groups.append(g)
+        else:
+            new_groups.append(group)
+    return new_groups, changed
+
+
+if settings_path.exists():
+    try:
+        raw = settings_path.read_text(encoding="utf-8")
+        data = json.loads(raw) if raw.strip() else {}
+    except Exception as e:
+        print(f"error   ~/.claude/settings.json: invalid JSON ({e}); not modified", file=sys.stderr)
+        sys.exit(1)
+    if not isinstance(data, dict):
+        print("error   ~/.claude/settings.json: top-level JSON is not an object; not modified", file=sys.stderr)
+        sys.exit(1)
+else:
+    if mode == "uninstall":
+        sys.exit(0)
+    data = {}
+
+notes: list[str] = []
+
+if mode == "uninstall":
+    hooks = data.get("hooks")
+    if isinstance(hooks, dict) and isinstance(hooks.get("PreToolUse"), list):
+        new_pre, removed = strip_hook(hooks["PreToolUse"], "agt-guard-bash")
+        if removed:
+            if new_pre:
+                hooks["PreToolUse"] = new_pre
+            else:
+                del hooks["PreToolUse"]
+            if not hooks:
+                del data["hooks"]
+            notes.append("remove agt-guard-bash hook")
+else:
+    cur_days = data.get("cleanupPeriodDays")
+    if not (isinstance(cur_days, int) and not isinstance(cur_days, bool) and cur_days >= MIN_CLEANUP_DAYS):
+        data["cleanupPeriodDays"] = MIN_CLEANUP_DAYS
+        notes.append(f"cleanupPeriodDays={MIN_CLEANUP_DAYS}")
+
+    hooks = data.get("hooks")
+    if hooks is None:
+        hooks = {}
+        data["hooks"] = hooks
+    if not isinstance(hooks, dict):
+        print("error   ~/.claude/settings.json: 'hooks' is not a JSON object; not modified", file=sys.stderr)
+        sys.exit(1)
+
+    pre = hooks.get("PreToolUse")
+    if pre is None:
+        pre = []
+        hooks["PreToolUse"] = pre
+    if not isinstance(pre, list):
+        print("error   ~/.claude/settings.json: 'hooks.PreToolUse' is not a JSON list; not modified", file=sys.stderr)
+        sys.exit(1)
+
+    if not has_hook(pre, "agt-guard-bash"):
+        pre.append({
+            "matcher": "Bash",
+            "hooks": [{"type": "command", "command": GUARD_CMD}],
+        })
+        notes.append("register agt-guard-bash hook")
+
+    # Prune retired agt-log-web entry if the hook file is gone
+    log_web_file = settings_path.parent / "hooks" / "agt-log-web"
+    post = hooks.get("PostToolUse")
+    if isinstance(post, list) and not log_web_file.exists():
+        new_post, removed_lw = strip_hook(post, "agt-log-web")
+        if removed_lw:
+            if new_post:
+                hooks["PostToolUse"] = new_post
+            else:
+                del hooks["PostToolUse"]
+            notes.append("prune retired agt-log-web hook")
+
+if not notes:
+    if settings_path.exists():
+        print("ok      ~/.claude/settings.json")
+    sys.exit(0)
+
+print(f"update  ~/.claude/settings.json ({', '.join(notes)})")
+if dry:
+    sys.exit(10)
+
+try:
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
+    if settings_path.exists():
+        backup_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(settings_path), str(backup_path))
+    fd, tmp_name = tempfile.mkstemp(prefix=".settings.", dir=str(settings_path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+            f.write("\n")
+        if settings_path.exists():
+            shutil.copymode(str(settings_path), str(tmp_path))
+        os.replace(str(tmp_path), str(settings_path))
+    except Exception:
+        try:
+            tmp_path.unlink()
+        except OSError:
+            pass
+        raise
+except Exception as e:
+    print(f"error   ~/.claude/settings.json: could not write ({e})", file=sys.stderr)
+    sys.exit(1)
+
+sys.exit(10)
+PY
+  if [ "$rc" = 10 ]; then
+    changed "$HOME/.claude/settings.json"
+    [ ! -e "$bdir/.claude/settings.json" ] || backed_up=1
+  elif [ "$rc" != 0 ]; then
+    errors=$((errors + 1))
+  fi
+}
+
+sync_claude_settings
+
 if [ "$mode" = check ]; then
-  if [ "$changes" = 0 ]; then echo "check: all links ok"; else echo "check: $changes link(s) need install.sh"; fi
+  if [ "$changes" = 0 ]; then echo "check: all links and settings ok"; else echo "check: $changes item(s) need install.sh"; fi
 elif [ "$dry" = 1 ]; then
   echo "dry run: $changes change(s) needed, nothing changed"
 else
   echo "done: $changes change(s)"
   [ "$backed_up" = 0 ] || echo "backups in $(tilde "$bdir")"
-  if [ "$hook_changed" = 1 ] && [ "$mode" = install ]; then
-    echo "note: settings.json is not managed by install.sh. Register the hook in ~/.claude/settings.json:"
-    echo "      \$HOME/.claude/hooks/agt-guard-bash  (PreToolUse, matcher Bash)"
-  fi
-  if [ "$hook_changed" = 1 ] && [ "$mode" = uninstall ]; then
-    echo "note: remove the agt-guard-bash hook entry from ~/.claude/settings.json."
-  fi
 fi
 if [ "$mode" = uninstall ]; then
   if [ -d "$broot" ]; then echo "backups (not restored) are in $(tilde "$broot")/"

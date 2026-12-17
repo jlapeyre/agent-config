@@ -1,4 +1,4 @@
-<!-- edited 2026-12-17T09:58-05:00 gemini-4-neon -->
+<!-- edited 2026-12-17T10:20-05:00 gemini-4-neon -->
 # Design and Architecture
 
 This document records why `agent-config` is organized the way it is, what each tier and tool is responsible for, and where the boundaries sit—so future changes stay cohesive rather than accreting ad-hoc rules and scripts.
@@ -90,7 +90,7 @@ Only tools that address recurring, silent, or cross-session failure modes are ke
 
 ## 6. Three-Vendor Installation Without Per-Vendor Scripts
 
-`links.txt` maps `shared/AGENTS.md` and `shared/skills/*` into `~/.agents/`, `~/.claude/`, `~/.codex/`, `~/.gemini/`, and `~/.gemini/config/` (Antigravity deduplicates rules by resolved symlink target, so linking both `~/.gemini/GEMINI.md` and `~/.gemini/config/AGENTS.md` covers Gemini CLI and Antigravity without double-loading). `install.sh` stays a single generic manifest linker with safe timestamped backups and automatic pruning of dangling links into this checkout.
+`links.txt` maps `shared/AGENTS.md` and `shared/skills/*` into `~/.agents/`, `~/.claude/`, `~/.codex/`, `~/.gemini/`, and `~/.gemini/config/` (Antigravity deduplicates rules by resolved symlink target, so linking both `~/.gemini/GEMINI.md` and `~/.gemini/config/AGENTS.md` covers Gemini CLI and Antigravity without double-loading). `install.sh` stays a single generic manifest linker with safe timestamped backups, automatic pruning of dangling links into this checkout, and a non-destructive JSON merge on `~/.claude/settings.json` (ensuring `cleanupPeriodDays >= 365`, registering `agt-guard-bash`, and pruning retired `agt-log-web` while preserving all other user keys).
 
 ## 7. Preventing Drift and Historical Recovery
 
