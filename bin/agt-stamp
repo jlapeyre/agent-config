@@ -1,24 +1,34 @@
-#!/usr/bin/env bash
+#!/usr/bin/env python3
 # agt: add or update the edit stamp (date-time, model) at the top of a markdown file
-set -u
-# shellcheck source=../lib/agt-cli.sh
-. "$(dirname -- "$(readlink -f -- "$0")")/../lib/agt-cli.sh"
-usage() { cat <<'U'
-usage: agt-stamp [-m MODEL] FILE...
+import datetime
+import getopt
+import os
+import re
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+MAX_STAMPS = 10
+STAMP_RE = re.compile(
+    r"^<!-- edited (\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?:[+-]\d{2}:\d{2}|Z) ([^ ]+) -->$"
+)
+BAD_MODEL_RE = re.compile(r"[\s\x00-\x1f\x7f<>]|--")
+
+USAGE = """usage: agt-stamp [-m MODEL] FILE...
 
 Put an edit stamp at the top of each markdown FILE, once an agent has finished editing it:
-  <!-- edited 2026-12-14T21:45-05:00 claude-opus-5-5 -->
-the local time to the minute with its UTC offset (date -Iminutes), then MODEL. The stamp
-goes on line 1, or right after YAML front matter (a first line --- up to the next ---).
-Stamps form one block there, newest first. If the newest stamp has today's date and the
-same MODEL, its time is updated instead of adding a line. At most 10 stamps are kept; the
-oldest are dropped (git history has them). A symlink is followed: the file it points to is
-changed. The file is replaced atomically (temp file, then mv) and keeps its mode. Prints
-"add FILE" or "update FILE".
+  <!-- edited 2026-12-17T01:00-05:00 claude-opus-5-5 -->
+the local time to the minute with its UTC offset, then MODEL. The stamp goes on line 1, or
+right after YAML front matter (a first line --- up to the next ---). Stamps form one block
+there, newest first. If the newest stamp has today's date and the same MODEL, its time is
+updated instead of adding a line. At most 10 stamps are kept; the oldest are dropped. A
+symlink is followed: the file it points to is changed. The file is replaced atomically and
+keeps its mode. Prints "add FILE" or "update FILE".
 
-Run it once per file, when your edits to it for the task are done, not after each edit.
-Not for files that date their own entries (CHANGELOG.md, decision logs), logs, data,
-generated files or fetched sources.
+Run once per file when edits for the task are done, not after each edit. Not for files that
+date their own entries (CHANGELOG.md, decision logs), logs, data, generated files or fetched
+sources.
 
 Options:
   -m MODEL    model ID of the agent that edited FILE (default: $AGT_MODEL); one word,
@@ -31,73 +41,128 @@ Examples:
 
 Exit status: 0 ok, 1 a FILE is missing, not a regular file or not written (the other FILEs
 are still stamped), 2 usage error.
-U
-}
-model=${AGT_MODEL:-}
-while getopts ':m:h-:' o; do case $o in
-  m) model=$OPTARG ;;
-  h) usage; exit 0 ;;
-  *) agt_other_opt "$o" ;;
-esac; done
-shift $((OPTIND - 1))
-[ -n "$model" ] || agt_misuse "missing MODEL: give -m MODEL or set AGT_MODEL"
-# A model with a space would make a line the stamp pattern does not match; -- or > could end
-# the HTML comment.
-case $model in *[[:space:][:cntrl:]\<\>]* | *--*)
-  agt_misuse "MODEL must be one word without <, > or --, not '$model'" ;;
-esac
-[ $# -gt 0 ] || agt_misuse "missing FILE"
+"""
 
-max=10
-stamp_re='^<!-- edited ([0-9]{4}-[0-9]{2}-[0-9]{2})T[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z) ([^ ]+) -->$'
-now=$(date -Iminutes)
-if ! [[ $now =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}([+-][0-9]{2}:[0-9]{2}|Z)$ ]]; then
-  echo "agt-stamp: 'date -Iminutes' printed '$now', not a time like 2026-12-14T21:45-05:00" >&2
-  exit 1
-fi
-today=${now%%T*}
-new="<!-- edited $now $model -->"
-rc=0 tmp=
-trap '[ -z "$tmp" ] || rm -f -- "$tmp"' EXIT
-trap 'exit 130' INT TERM HUP
 
-err() { echo "agt-stamp: $*" >&2; rc=1; }
+def misuse(msg: str) -> int:
+    print(f"agt-stamp: {msg}", file=sys.stderr)
+    print("usage: agt-stamp [-m MODEL] FILE...", file=sys.stderr)
+    print("Try 'agt-stamp --help' for more information.", file=sys.stderr)
+    return 2
 
-stamp() { # FILE: add or update its stamp
-  local f=$1 t lines n fm=0 i old=() verb=add
-  [ -e "$f" ] || { err "$f: no such file"; return; }
-  [ -f "$f" ] || { err "$f: not a regular file"; return; }
-  t=$(readlink -f -- "$f")   # write the target, so a symlink stays a symlink
-  [ -r "$t" ] && [ -w "$t" ] || { err "$f: not readable and writable"; return; }
-  mapfile -t lines <"$t" || { err "$f: cannot read"; return; }
-  n=${#lines[@]}
-  if [ "$n" -gt 0 ] && [ "${lines[0]}" = --- ]; then   # front matter: up to the next ---
-    for ((i = 1; i < n; i++)); do
-      if [ "${lines[i]}" = --- ]; then fm=$((i + 1)); break; fi
-    done
-  fi
-  for ((i = fm; i < n; i++)); do   # the stamp block right after it
-    [[ ${lines[i]} =~ $stamp_re ]] || break
-    old+=("${lines[i]}")
-  done
-  if [ ${#old[@]} -gt 0 ] && [[ ${old[0]} =~ $stamp_re ]] &&
-     [ "${BASH_REMATCH[1]}" = "$today" ] && [ "${BASH_REMATCH[3]}" = "$model" ]; then
-    old=("${old[@]:1}") verb=update
-  fi
-  tmp=$(mktemp -- "$(dirname -- "$t")/.agt-stamp.XXXXXX") || { err "$f: cannot make a temp file"; return; }
-  # The rest of the file is copied by tail, byte for byte (a missing last newline stays missing).
-  if {
-       if [ "$fm" -gt 0 ]; then printf '%s\n' "${lines[@]:0:fm}"; fi
-       printf '%s\n' "$new" "${old[@]:0:max-1}"
-       tail -n +$((i + 1)) -- "$t"
-     } >"$tmp" && chmod --reference="$t" -- "$tmp" && mv -f -- "$tmp" "$t"; then
-    tmp=
-    printf '%-6s %s\n' "$verb" "$f"
-  else
-    rm -f -- "$tmp"; tmp=
-    err "$f: not written"
-  fi
-}
 
-for f in "$@"; do stamp "$f"; done
-exit $rc
+def stamp_file(path_str: str, today: str, model: str, new_stamp: str) -> bool:
+    p = Path(path_str)
+    if not p.exists():
+        print(f"agt-stamp: {path_str}: no such file", file=sys.stderr)
+        return False
+    if not p.is_file():
+        print(f"agt-stamp: {path_str}: not a regular file", file=sys.stderr)
+        return False
+
+    target = Path(os.path.realpath(path_str))
+    try:
+        raw = target.read_bytes()
+    except OSError as e:
+        print(f"agt-stamp: {path_str}: cannot read ({e.strerror or e})", file=sys.stderr)
+        return False
+
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("utf-8", errors="surrogateescape")
+
+    raw_lines = text.splitlines(keepends=True)
+    stripped = [ln.rstrip("\r\n") for ln in raw_lines]
+    n = len(stripped)
+
+    fm = 0
+    if n > 0 and stripped[0] == "---":
+        for idx in range(1, n):
+            if stripped[idx] == "---":
+                fm = idx + 1
+                break
+
+    old_stamps: list[str] = []
+    idx = fm
+    while idx < n:
+        if STAMP_RE.match(stripped[idx]):
+            old_stamps.append(stripped[idx])
+            idx += 1
+        else:
+            break
+
+    verb = "add"
+    if old_stamps:
+        m = STAMP_RE.match(old_stamps[0])
+        if m and m.group(1) == today and m.group(2) == model:
+            old_stamps = old_stamps[1:]
+            verb = "update"
+
+    kept = [new_stamp, *old_stamps[: MAX_STAMPS - 1]]
+    out_parts = []
+    if fm > 0:
+        out_parts.extend(raw_lines[:fm])
+        if out_parts and not out_parts[-1].endswith("\n"):
+            out_parts[-1] += "\n"
+    for s in kept:
+        out_parts.append(s + "\n")
+    out_parts.extend(raw_lines[idx:])
+    out_bytes = "".join(out_parts).encode("utf-8", errors="surrogateescape")
+
+    tmp_path = None
+    try:
+        fd, tmp_name = tempfile.mkstemp(prefix=".agt-stamp.", dir=str(target.parent))
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "wb") as f:
+            f.write(out_bytes)
+        shutil.copymode(str(target), str(tmp_path))
+        os.replace(str(tmp_path), str(target))
+        tmp_path = None
+    except OSError as e:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        print(f"agt-stamp: {path_str}: not written ({e.strerror or e})", file=sys.stderr)
+        return False
+
+    print(f"{verb:<6} {path_str}")
+    return True
+
+
+def main(argv: list[str]) -> int:
+    model = os.environ.get("AGT_MODEL", "")
+    try:
+        opts, args = getopt.getopt(argv, "m:h", ["help"])
+    except getopt.GetoptError as e:
+        return misuse(str(e))
+
+    for opt, val in opts:
+        if opt in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return 0
+        if opt == "-m":
+            model = val
+
+    if not model:
+        return misuse("missing MODEL: give -m MODEL or set AGT_MODEL")
+    if BAD_MODEL_RE.search(model):
+        return misuse(f"MODEL must be one word without <, > or --, not '{model}'")
+    if not args:
+        return misuse("missing FILE")
+
+    now = datetime.datetime.now().astimezone().isoformat(timespec="minutes")
+    today = now.split("T", 1)[0]
+    new_stamp = f"<!-- edited {now} {model} -->"
+
+    rc = 0
+    for f in args:
+        if not stamp_file(f, today, model, new_stamp):
+            rc = 1
+    return rc
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

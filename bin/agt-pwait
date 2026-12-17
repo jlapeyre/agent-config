@@ -1,13 +1,13 @@
-#!/usr/bin/env bash
+#!/usr/bin/env python3
 # agt: wait until a process (PID, exact name, or cmdline regex) is gone; self-match safe
-set -u
-lib=$(dirname -- "$(readlink -f -- "$0")")/../lib
-# shellcheck source=../lib/agt-cli.sh
-. "$lib/agt-cli.sh"
-# shellcheck source=../lib/agt-proc.sh
-. "$lib/agt-proc.sh"
-usage() { cat <<'U'
-usage: agt-pwait [-t SECS] [-i SECS] -p PID | -x NAME | -f REGEX
+import getopt
+import os
+import re
+import subprocess
+import sys
+import time
+
+USAGE = """usage: agt-pwait [-t SECS] [-i SECS] -p PID | -x NAME | -f REGEX
 
 Wait until no matching process is left. Use it instead of a `while pgrep -f X` loop, which
 matches its own shell's command line and so never ends: agt-pwait ignores itself, its
@@ -16,42 +16,177 @@ process, not only children of the caller.
 
 Options:
   -p PID      wait for the process with this ID
-  -x NAME     wait for all processes whose name is exactly NAME (as pgrep -x). Linux
-              matches the executable's file name, cut to 15 characters; macOS the base
-              name of argv[0], full length. A script ./build.sh is build.sh on Linux but
-              bash on macOS: use -f for scripts.
-  -f REGEX    wait for all processes whose command line matches REGEX (as pgrep -f)
-  -t SECS     give up after SECS seconds (default 540, under the Bash tool's 600 s cap)
-  -i SECS     poll interval (default 2; fractions allowed)
+  -x NAME     wait for all processes whose executable basename equals NAME
+  -f REGEX    wait for all processes whose command line matches REGEX
+  -t SECS     give up after SECS seconds (default 540, under the 600 s tool cap)
+  -i SECS     poll interval in seconds (default 2; fractions allowed)
   -h, --help  show this help
 
 Examples:
   agt-pwait -p 12345
   agt-pwait -t 300 -f 'julia.*runtests'
 
-Exit status: 0 no match left, 124 timed out (the survivors are named on stderr),
-2 usage error.
-U
-}
-timeout=540 interval=2 mode='' target=''
-while getopts ':t:i:p:x:f:h-:' o; do case $o in
-  t) timeout=$OPTARG ;;
-  i) interval=$OPTARG ;;
-  p | x | f) mode=$o target=$OPTARG ;;
-  h) usage; exit 0 ;;
-  *) agt_other_opt "$o" ;;
-esac; done
-shift $((OPTIND - 1))
-[ -n "$mode" ] || agt_misuse "give one of -p, -x or -f"
-[ $# -eq 0 ] || agt_misuse "unexpected argument '$1'"
-[ "$mode" != p ] || agt_need_int -p "$target"
-agt_need_int -t "$timeout"
-agt_need_num -i "$interval"
-deadline=$((SECONDS + timeout))
-while pids=$(agt_alive "$mode" "$target") && [ -n "$pids" ]; do
-  if [ "$SECONDS" -ge "$deadline" ]; then
-    echo "agt-pwait: timeout ${timeout}s; still running: $(echo "$pids" | tr "\n" " ")" >&2
-    exit 124
-  fi
-  sleep "$interval"
-done
+Exit status: 0 no match left, 124 timed out (survivors named on stderr), 2 usage error.
+"""
+
+
+def misuse(msg: str) -> int:
+    print(f"agt-pwait: {msg}", file=sys.stderr)
+    print("usage: agt-pwait [-t SECS] [-i SECS] -p PID | -x NAME | -f REGEX", file=sys.stderr)
+    print("Try 'agt-pwait --help' for more information.", file=sys.stderr)
+    return 2
+
+
+def parse_nonneg_int(flag: str, value: str) -> int | None:
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)", value):
+        return None
+    return int(value)
+
+
+def parse_pos_float(value: str) -> float | None:
+    if not re.fullmatch(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|\.[0-9]+", value):
+        return None
+    v = float(value)
+    return v if v > 0 else None
+
+
+def snapshot(need_args: bool) -> list[tuple[int, int, str, str, str]]:
+    """Return (pid, ppid, stat, comm, args) rows from portable ps."""
+    res1 = subprocess.run(
+        ["ps", "-A", "-o", "pid=,ppid=,stat=,comm="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    args_map: dict[int, str] = {}
+    if need_args:
+        res2 = subprocess.run(
+            ["ps", "-A", "-o", "pid=,args="],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        for line in res2.stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) == 2 and parts[0].isdigit():
+                args_map[int(parts[0])] = parts[1]
+
+    rows: list[tuple[int, int, str, str, str]] = []
+    for line in res1.stdout.splitlines():
+        parts = line.strip().split(None, 3)
+        if len(parts) < 4 or not parts[0].isdigit() or not parts[1].isdigit():
+            continue
+        pid = int(parts[0])
+        ppid = int(parts[1])
+        stat = parts[2]
+        comm = parts[3]
+        rows.append((pid, ppid, stat, comm, args_map.get(pid, "")))
+    return rows
+
+
+def excluded_pids(rows: list[tuple[int, int, str, str, str]], self_pid: int) -> set[int]:
+    parent_of: dict[int, int] = {}
+    children_of: dict[int, list[int]] = {}
+    for pid, ppid, _, _, _ in rows:
+        parent_of[pid] = ppid
+        children_of.setdefault(ppid, []).append(pid)
+
+    excl = {self_pid}
+    cur = self_pid
+    while cur in parent_of:
+        p = parent_of[cur]
+        if p <= 0 or p in excl:
+            break
+        excl.add(p)
+        cur = p
+
+    stack = [self_pid]
+    while stack:
+        cur = stack.pop()
+        for ch in children_of.get(cur, ()):
+            if ch not in excl:
+                excl.add(ch)
+                stack.append(ch)
+    return excl
+
+
+def alive_matches(mode: str, target: str, regex: re.Pattern[str] | None) -> list[int]:
+    rows = snapshot(need_args=(mode == "f"))
+    excl = excluded_pids(rows, os.getpid())
+    want_pid = int(target) if mode == "p" else -1
+    matches: list[int] = []
+    for pid, _, stat, comm, args in rows:
+        if pid in excl:
+            continue
+        if stat and stat[0] in ("Z", "X", "x"):
+            continue
+        if mode == "p":
+            if pid == want_pid:
+                matches.append(pid)
+        elif mode == "x":
+            if os.path.basename(comm) == target or comm == target:
+                matches.append(pid)
+        elif mode == "f":
+            assert regex is not None
+            if regex.search(args):
+                matches.append(pid)
+    return matches
+
+
+def main(argv: list[str]) -> int:
+    timeout = 540
+    interval = 2.0
+    mode = ""
+    target = ""
+
+    try:
+        opts, args = getopt.getopt(argv, "t:i:p:x:f:h", ["help"])
+    except getopt.GetoptError as e:
+        return misuse(str(e))
+
+    for opt, val in opts:
+        if opt in ("-h", "--help"):
+            sys.stdout.write(USAGE)
+            return 0
+        if opt == "-t":
+            parsed = parse_nonneg_int("-t", val)
+            if parsed is None:
+                return misuse(f"-t needs a whole number of seconds, not '{val}'")
+            timeout = parsed
+        elif opt == "-i":
+            parsed_f = parse_pos_float(val)
+            if parsed_f is None:
+                return misuse(f"-i needs a positive number of seconds, not '{val}'")
+            interval = parsed_f
+        elif opt in ("-p", "-x", "-f"):
+            mode = opt[1]
+            target = val
+
+    if not mode:
+        return misuse("give one of -p, -x or -f")
+    if args:
+        return misuse(f"unexpected argument '{args[0]}'")
+    if mode == "p" and parse_nonneg_int("-p", target) is None:
+        return misuse(f"-p needs a whole-number PID, not '{target}'")
+
+    regex = None
+    if mode == "f":
+        try:
+            regex = re.compile(target)
+        except re.error as e:
+            return misuse(f"invalid regex '{target}': {e}")
+
+    deadline = time.monotonic() + timeout
+    while True:
+        pids = alive_matches(mode, target, regex)
+        if not pids:
+            return 0
+        if time.monotonic() >= deadline:
+            surv = " ".join(str(p) for p in pids)
+            print(f"agt-pwait: timeout {timeout}s; still running: {surv}", file=sys.stderr)
+            return 124
+        time.sleep(min(interval, max(0.05, deadline - time.monotonic())))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
